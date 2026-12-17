@@ -29,7 +29,7 @@ class ToolSpec:
 # 35+ tools organized by category
 SPECS = (
     # ── Binary analysis (12 tools) ──
-    ToolSpec("r2", ("r2", "radare2"), "binary analysis and disassembly", "binary",
+    ToolSpec("r2", ("r2", "radare2", "rizin", "rz"), "binary analysis and disassembly", "binary",
              {"apt": "radare2", "brew": "radare2", "dnf": "radare2"}, ("-v",),
              capabilities=("disasm", "decompile", "functions", "strings", "imports")),
     ToolSpec("rizin", ("rizin", "rz"), "modern binary analysis", "binary",
@@ -162,6 +162,13 @@ SPECS = (
 
 
 class ToolManager:
+    # Durée de validité du cache d'inspection (les outils installés
+    # ne changent pas pendant une analyse ; évite des centaines de spawn).
+    # Cache partagé au niveau classe : valable pour toutes les instances.
+    INSPECT_TTL = 300
+    _shared_inspect_cache: Optional[List[Dict]] = None
+    _shared_inspect_at: float = 0.0
+
     def __init__(self, specs=SPECS, config: Optional[Dict] = None):
         self.specs = tuple(specs)
         self.by_key = {s.key: s for s in self.specs}
@@ -247,39 +254,68 @@ class ToolManager:
 
         return None
 
-    def inspect(self) -> List[Dict]:
-        rows = []
+    def inspect(self, refresh: bool = False) -> List[Dict]:
+        import time as _time
+        # Pas de cache partagé si chemins custom ou specs non standards
+        use_shared = (not refresh and not self.custom_paths
+                      and self.specs == SPECS)
+        if (use_shared and ToolManager._shared_inspect_cache is not None
+                and _time.time() - ToolManager._shared_inspect_at < self.INSPECT_TTL):
+            return ToolManager._shared_inspect_cache
+        # Déduplique par clé (garde la première)
+        seen_keys = set()
+        unique_specs = []
         for spec in self.specs:
-            # Deduplicate by key (keep first)
-            if any(r["key"] == spec.key for r in rows):
-                continue
+            if spec.key not in seen_keys:
+                seen_keys.add(spec.key)
+                unique_specs.append(spec)
 
-            path = self._find_tool_path(spec)
-            version = None
-            error = None
-            capabilities = list(spec.capabilities)
+        # Chemins d'abord (rapide, séquentiel), versions ensuite en parallèle
+        probed = [(spec, self._find_tool_path(spec)) for spec in unique_specs]
 
-            if path:
-                if path.startswith("python:"):
-                    version = f"python lib {spec.python_lib}"
-                else:
+        def _probe_version(item):
+            spec, path = item
+            if not path:
+                return None, None
+            if path.startswith("python:"):
+                return f"python lib {spec.python_lib}", None
+            try:
+                if spec.key in ("pwndbg", "gef", "ghidra", "binwalk"):
+                    return "installed (plugin/config)", None
+                proc = subprocess.Popen(
+                    [path, *spec.version_args],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+                try:
+                    stdout, stderr = proc.communicate(timeout=4)
+                except subprocess.TimeoutExpired:
+                    import signal
                     try:
-                        if spec.key in ("pwndbg", "gef", "ghidra"):
-                            version = "installed (plugin/config)"
-                        else:
-                            proc = subprocess.run(
-                                [path, *spec.version_args],
-                                capture_output=True, text=True, timeout=4
-                            )
-                            raw = (proc.stdout or proc.stderr).strip()
-                            if raw:
-                                version = raw.splitlines()[0][:240]
-                            else:
-                                version = "installed"
-                    except (OSError, subprocess.TimeoutExpired) as exc:
-                        error = type(exc).__name__
-                        version = "error"
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        proc.kill()
+                    proc.communicate()
+                    raise
+                raw = (stdout or stderr or "").strip()
+                if raw:
+                    return raw.splitlines()[0][:240], None
+                return "installed", None
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return "error", type(exc).__name__
 
+        import concurrent.futures as _futures
+        versions = {}
+        with _futures.ThreadPoolExecutor(max_workers=8) as pool:
+            for (spec, _path), (version, error) in zip(
+                    probed, pool.map(_probe_version, probed)):
+                versions[spec.key] = (version, error)
+
+        rows = []
+        for spec, path in probed:
+            version, error = versions[spec.key]
             rows.append({
                 "key": spec.key,
                 "executables": spec.executables,
@@ -289,11 +325,15 @@ class ToolManager:
                 "error": error,
                 "purpose": spec.purpose,
                 "category": spec.category,
-                "capabilities": capabilities,
+                "capabilities": list(spec.capabilities),
                 "requires_root": spec.requires_root,
                 "python_lib": spec.python_lib,
             })
-        return sorted(rows, key=lambda x: (x["category"], x["key"]))
+        rows = sorted(rows, key=lambda x: (x["category"], x["key"]))
+        if not self.custom_paths and self.specs == SPECS:
+            ToolManager._shared_inspect_cache = rows
+            ToolManager._shared_inspect_at = _time.time()
+        return rows
 
     def get_by_category(self, category: str) -> List[Dict]:
         return [t for t in self.inspect() if t["category"] == category]

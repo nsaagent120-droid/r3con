@@ -180,12 +180,7 @@ class GhidraAdapter:
     def __init__(self, target: str, timeout: int = 180):
         self.target = str(target)
         self.timeout = max(1, min(timeout, 600))
-        home = os.environ.get("GHIDRA_HOME", "")
-        candidates = [Path(home) / "support" / "analyzeHeadless",
-                      Path("/opt/ghidra/support/analyzeHeadless"),
-                      Path("/usr/local/ghidra/support/analyzeHeadless"),
-                      Path("/usr/share/ghidra/support/analyzeHeadless")]
-        self.executable = next((str(p) for p in candidates if p.is_file()), None)
+        self.executable = shutil.which("analyzeHeadless")
 
     def analyze(self) -> Dict[str, Any]:
         if not self.executable:

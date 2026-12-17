@@ -269,6 +269,20 @@ def doctor_command(json_output):
     for name, present in python_features.items():
         state = "green" if present else "yellow"
         console.print(f"[{state}]{name:12} {'available' if present else 'fallback'}[/{state}]")
+    try:
+        from core.threat_config import threat_status
+        tstatus = threat_status()
+        console.print("\n[bold]Threat Intel (clés API) :[/bold]")
+        for name, entry in tstatus.items():
+            ok_flag = bool(entry.get("configured"))
+            state = "green" if ok_flag else "yellow"
+            extra = ""
+            if name == "misp" and isinstance(entry.get("server"), dict):
+                extra = f" — serveur: {entry['server']}"
+            console.print(f"[{state}]{name:12} {'configuré' if ok_flag else 'non configuré'}[/{state}]{extra}")
+        payload["threat_intel"] = tstatus
+    except Exception:
+        pass
     payload = {"schema_version": "1.1", "tools": available,
                "available": sum(x["available"] for x in available), "total": len(tools),
                "python_features": python_features,

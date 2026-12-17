@@ -78,7 +78,7 @@ manifest='''<?xml version="1.0"?>
     <activity android:name=".Main" android:exported="true"/>
   </application>
 </manifest>'''
-apk=APKAnalyzer.__new__(APKAnalyzer); apk.manifest=manifest; apk.smali=[]; apk.strings=[]
+apk=APKAnalyzer.__new__(APKAnalyzer); apk.manifest=manifest; apk.manifest_raw=b""; apk.smali=[]; apk.strings=[]
 findings=apk.analyze_manifest()
 test("READ_SMS detected",    any("READ_SMS" in x.get("description","") for x in findings))
 test("debuggable detected",  any("Debug" in x["type"] or "debuggable" in x.get("description","").lower() for x in findings))

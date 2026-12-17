@@ -44,7 +44,7 @@ class KnowledgeGraph:
         """Ajoute finding au graphe."""
         f_type = finding.get("type", "unknown")
         f_id = f"{f_type}:{finding.get('description','')[:50]}:{finding.get('file','')}"
-        node_id = hashlib.md5(f_id.encode()).hexdigest()[:16]
+        node_id = hashlib.md5(f_id.encode(), usedforsecurity=False).hexdigest()[:16]
 
         if node_id not in self.nodes:
             self.nodes[node_id] = {
@@ -92,7 +92,7 @@ class KnowledgeGraph:
 
     def add_ioc(self, ioc_value: str, ioc_type: str, workspace: str = "global", related_finding: str = None):
         """Ajoute IoC au graphe."""
-        node_id = f"ioc_{hashlib.md5(f'{ioc_type}:{ioc_value}'.encode()).hexdigest()[:12]}"
+        node_id = f"ioc_{hashlib.md5(f'{ioc_type}:{ioc_value}'.encode(), usedforsecurity=False).hexdigest()[:12]}"
 
         if node_id not in self.nodes:
             self.nodes[node_id] = {
@@ -122,7 +122,7 @@ class KnowledgeGraph:
 
         # Edge IoC -> finding if related
         if related_finding:
-            finding_node_id = hashlib.md5(related_finding.encode()).hexdigest()[:16]
+            finding_node_id = hashlib.md5(related_finding.encode(), usedforsecurity=False).hexdigest()[:16]
             edge_id2 = f"{node_id}->{finding_node_id}"
             if not any(e["id"] == edge_id2 for e in self.edges):
                 self.edges.append({

@@ -532,6 +532,26 @@ def ws_notes(name, edit, add_text):
     else:
         info(f"Pas de notes pour {name}")
 
+def _tmux_pane_commands(binary_path=None, console_cmd=None):
+    """Commandes des 4 panes (testable sans tmux)."""
+    import shlex as _shlex
+    r3con = shutil.which("r3con") or "r3con"
+    target = _shlex.quote(binary_path) if binary_path else ""
+    top = console_cmd or f"{r3con} interactive"
+    return [top,
+            (f"r2 -AA {target}" if target else "echo 'r2 pane: use r2 -AA ./binary'"),
+            (f"gdb {target}" if target else "echo 'GDB pane: use gdb ./binary'"),
+            "bash"]
+
+
+def _tmux_session_options(session):
+    """Options tmux de la session : scroll souris + gros historique."""
+    return [
+        ["set-option", "-t", session, "mouse", "on"],
+        ["set-option", "-t", session, "history-limit", "50000"],
+    ]
+
+
 @workspace.command("tmux")
 @click.argument("binary_path", required=False, type=click.Path(exists=True, dir_okay=False))
 @click.option("--session", default="r3con-lab", show_default=True, help="tmux session name")
@@ -539,8 +559,7 @@ def ws_notes(name, edit, add_text):
 def workspace_tmux(binary_path, session, dry_run):
     """Ancien workspace four-pane tmux (lab)."""
     tmux = shutil.which("tmux")
-    target = binary_path or ""
-    commands = ["r3con interactive", (f"r2 -AA {target}" if target else "echo 'r2 pane: use r2 -AA ./binary'"), (f"gdb {target}" if target else "echo 'GDB pane: use gdb ./binary'"), "bash"]
+    commands = _tmux_pane_commands(binary_path)
     if dry_run:
         console.print(Panel("\n".join(f"Pane {i + 1}: {cmd}" for i, cmd in enumerate(commands)), title="[bold cyan] r3con workspace tmux [/bold cyan]", border_style="cyan"))
         return
@@ -549,7 +568,9 @@ def workspace_tmux(binary_path, session, dry_run):
     if subprocess.call([tmux, "has-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
         raise click.ClickException(f"tmux session '{session}' existe déjà; use tmux attach -t {session}")
     subprocess.run([tmux, "new-session", "-d", "-s", session, "bash"], check=True)
-    subprocess.run([tmux, "send-keys", "-t", f"{session}:0.0", commands[0].replace("\\n", " && "), "C-m"], check=True)
+    for opts in _tmux_session_options(session):
+        subprocess.run([tmux, *opts], check=True)
+    subprocess.run([tmux, "send-keys", "-t", f"{session}:0.0", commands[0], "C-m"], check=True)
     subprocess.run([tmux, "split-window", "-h", "-t", f"{session}:0.0"], check=True)
     subprocess.run([tmux, "send-keys", "-t", f"{session}:0.1", commands[1], "C-m"], check=True)
     subprocess.run([tmux, "split-window", "-v", "-t", f"{session}:0.1"], check=True)

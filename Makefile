@@ -1,4 +1,4 @@
-.PHONY: help install install-full dev test lint format clean build publish docker
+.PHONY: help install install-full dev test lint format clean build publish docker dashboard api
 
 VERSION := $(shell python3 -c "from core.__version__ import __version__; print(__version__)" 2>/dev/null || echo "5.0.3")
 PY := python3
@@ -52,6 +52,15 @@ docker: ## Build Docker image
 
 docker-run: ## Run Docker image
 	docker run --rm -it r3con:latest r3con --help
+
+dashboard: ## Start web dashboard
+	$(PY) scripts/start_dashboard.py
+
+api: ## Start REST API server
+	$(PY) scripts/start_api.py
+
+correlate: ## Run cross-domain correlation demo
+	$(PY) -c "from core.cross_domain_correlator import CrossDomainCorrelator; c = CrossDomainCorrelator(); c.index_findings('source', [{'id':'s1','description':'strcpy overflow','severity':'high','cwe':'CWE-120'}]); c.index_findings('binary', [{'id':'b1','description':'buffer_overflow','severity':'high','cwe':'CWE-120'}]); print(c.to_dict())"
 
 version: ## Show version
 	@echo $(VERSION)

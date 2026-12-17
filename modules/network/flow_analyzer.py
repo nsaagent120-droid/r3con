@@ -102,45 +102,66 @@ class FlowAnalyzer:
 
         beacons = []
         for (src, dst, port), group in groups.items():
-            if len(group) >= 4:
-                # Check regularity
-                packets = [f.get("packets", 0) for f in group]
-                bytes_list = [f.get("bytes", 0) for f in group]
+            if len(group) < 4:
+                continue
 
-                # Low variance = beaconing
-                if len(group) >= 5:
-                    try:
-                        pkt_std = statistics.stdev(packets) if len(packets) > 1 else 0
-                        byte_std = statistics.stdev(bytes_list) if len(bytes_list) > 1 else 0
-                        pkt_mean = statistics.mean(packets) if packets else 0
-                        byte_mean = statistics.mean(bytes_list) if bytes_list else 0
-
-                        # If stddev is low relative to mean, it's regular
-                        if pkt_mean > 0 and pkt_std / pkt_mean < 0.3 and byte_mean > 0 and byte_std / byte_mean < 0.5:
+            # 1) Signal C2 le plus fiable : régularité temporelle des intervalles.
+            #    Un transfert régulier a des intervalles irréguliers (CoV élevé),
+            #    un beacon C2 cadence ses callbacks (CoV faible).
+            all_ts: List[float] = []
+            for f in group:
+                ts = f.get("timestamps")
+                if isinstance(ts, list):
+                    all_ts.extend(float(t) for t in ts)
+            if len(all_ts) >= 6:
+                all_ts.sort()
+                intervals = [b - a for a, b in zip(all_ts, all_ts[1:]) if b > a]
+                if len(intervals) >= 5:
+                    mean = sum(intervals) / len(intervals)
+                    if mean > 0:
+                        var = sum((x - mean) ** 2 for x in intervals) / len(intervals)
+                        cov = (var ** 0.5) / mean
+                        if cov < 0.15:
                             beacons.append({
-                                "src": src,
-                                "dst": dst,
-                                "port": port,
+                                "src": src, "dst": dst, "port": port,
                                 "count": len(group),
-                                "avg_packets": round(pkt_mean, 1),
-                                "avg_bytes": round(byte_mean, 1),
-                                "type": "periodic_beacon",
+                                "interval_mean_s": round(mean, 3),
+                                "interval_cov": round(cov, 4),
+                                "intervals_observed": len(intervals),
+                                "type": "temporal_beacon",
                             })
-                    except statistics.StatisticsError:
-                        continue
+                            continue
 
-                    # Also simple check: same packets/bytes
-                    if len(set(packets)) <= 2 and len(set(bytes_list)) <= 3:
-                        if not any(b["src"] == src and b["dst"] == dst and b["port"] == port for b in beacons):
-                            beacons.append({
-                                "src": src,
-                                "dst": dst,
-                                "port": port,
-                                "count": len(group),
-                                "avg_packets": sum(packets) // len(packets) if packets else 0,
-                                "avg_bytes": sum(bytes_list) // len(bytes_list) if bytes_list else 0,
-                                "type": "identical_beacon",
-                            })
+            # 2) Repli : régularité packets/bytes (signal plus faible).
+            packets = [f.get("packets", 0) for f in group]
+            bytes_list = [f.get("bytes", 0) for f in group]
+            if len(group) >= 5:
+                try:
+                    pkt_std = statistics.stdev(packets) if len(packets) > 1 else 0
+                    byte_std = statistics.stdev(bytes_list) if len(bytes_list) > 1 else 0
+                    pkt_mean = statistics.mean(packets) if packets else 0
+                    byte_mean = statistics.mean(bytes_list) if bytes_list else 0
+
+                    if pkt_mean > 0 and pkt_std / pkt_mean < 0.3 and byte_mean > 0 and byte_std / byte_mean < 0.5:
+                        beacons.append({
+                            "src": src, "dst": dst, "port": port,
+                            "count": len(group),
+                            "avg_packets": round(pkt_mean, 1),
+                            "avg_bytes": round(byte_mean, 1),
+                            "type": "periodic_beacon",
+                        })
+                except statistics.StatisticsError:
+                    continue
+
+                if len(set(packets)) <= 2 and len(set(bytes_list)) <= 3:
+                    if not any(b["src"] == src and b["dst"] == dst and b["port"] == port for b in beacons):
+                        beacons.append({
+                            "src": src, "dst": dst, "port": port,
+                            "count": len(group),
+                            "avg_packets": sum(packets) // len(packets) if packets else 0,
+                            "avg_bytes": sum(bytes_list) // len(bytes_list) if bytes_list else 0,
+                            "type": "identical_beacon",
+                        })
 
         return beacons[:20]
 

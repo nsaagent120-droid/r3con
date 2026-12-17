@@ -144,7 +144,7 @@ class DependencyScanner:
         return {
             "bomFormat": "CycloneDX",
             "specVersion": "1.4",
-            "serialNumber": f"urn:uuid:{hashlib.md5(source_file.encode()).hexdigest()}",
+            "serialNumber": f"urn:uuid:{hashlib.md5(source_file.encode(), usedforsecurity=False).hexdigest()}",
             "version": 1,
             "metadata": {
                 "component": {

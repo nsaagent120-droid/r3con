@@ -254,6 +254,9 @@ class BinaryParser:
                 checks["relro"] = "full" if has_relro and has_bind_now else ("partial" if has_relro else "none")
                 if sections:
                     checks["stripped"] = ".symtab" not in sections
+            elif "PE" in file_out or "Windows" in file_out:
+                # Protections PE via DataDirectory
+                checks.update(self._pe_protections())
             elif file_out:
                 checks["stripped"] = "stripped" in file_out.lower() and "not stripped" not in file_out.lower()
         except Exception:
@@ -261,18 +264,48 @@ class BinaryParser:
 
         return checks
 
+    def _pe_protections(self) -> Dict:
+        """Protections PE : ASLR/DEP/CFG/SEH depuis le DataDirectory."""
+        try:
+            with open(self.path, "rb") as f:
+                data = f.read(4096)
+            if data[:2] != b"MZ":
+                return {}
+            pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+            if data[pe_off:pe_off+4] != b"PE\x00\x00":
+                return {}
+            machine, nsec = struct.unpack_from("<HH", data, pe_off+4)
+            opt_size = struct.unpack_from("<H", data, pe_off+20)[0]
+            opt_off = pe_off + 24
+            magic = struct.unpack_from("<H", data, opt_off)[0]
+            is64 = magic == 0x20B
+            # DataDirectory : 16 entrées, 8 octets chacune
+            dd_off = opt_off + (112 if is64 else 96)
+            dll_chars, = struct.unpack_from("<H", data, opt_off + 70)
+            load_cfg, = struct.unpack_from("<I", data, dd_off + 14*8)
+            return {
+                "pie": bool(dll_chars & 0x40),      # IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE
+                "nx": bool(dll_chars & 0x100),      # IMAGE_DLLCHARACTERISTICS_NX_COMPAT
+                "canary": bool(dll_chars & 0x400),  # IMAGE_DLLCHARACTERISTICS_GUARD_CF
+                "relro": "partial" if load_cfg else "none",
+                "stripped": None,
+            }
+        except Exception:
+            return {}
+
     # ── Strings ───────────────────────────────────────────────
 
     def extract_strings(self, min_len: int = 6,
-                         pattern: str = None) -> List[Dict]:
+                         pattern: str = None,
+                         encoding: str = "ascii") -> List[Dict]:
         """
         Extraire les strings avec catégorisation et offset.
-        Optimisé pour gros fichiers.
+        encoding: "ascii" (défaut) | "utf16" (UTF-16LE, Windows) | "both".
         """
         strings = []
 
         # Via 'strings' système si disponible
-        sys_strings = self._strings_cmd(min_len)
+        sys_strings = self._strings_cmd(min_len, encoding)
         if sys_strings:
             strings = sys_strings
         else:
@@ -288,33 +321,37 @@ class BinaryParser:
 
         return strings[:3000]
 
-    def _strings_cmd(self, min_len: int) -> List[Dict]:
-        """Extraire via commande 'strings'."""
-        out = self._run_tool(["strings", f"-n{min_len}", "-t", "x", self.path],
-                              timeout=30)
-        if not out:
-            return []
-
+    def _strings_cmd(self, min_len: int, encoding: str = "ascii") -> List[Dict]:
+        """Extraire via commande 'strings' (ascii et/ou utf16)."""
         results = []
-        for line in out.splitlines():
-            line = line.strip()
-            if not line:
+        encodings = ("ascii", "utf16") if encoding == "both" else (encoding,)
+        for enc in encodings:
+            args = ["strings", f"-n{min_len}", "-t", "x"]
+            if enc == "utf16":
+                args.append("-el")
+            args.append(self.path)
+            out = self._run_tool(args, timeout=30)
+            if not out:
                 continue
-            parts = line.split(None, 1)
-            if len(parts) == 2:
-                try:
-                    offset = int(parts[0], 16)
-                    value  = parts[1]
-                except ValueError:
+            for line in out.splitlines():
+                line = line.strip()
+                if not line:
                     continue
-                if len(value) >= min_len:
-                    results.append({
-                        "offset":   offset,
-                        "hex":      hex(offset),
-                        "value":    value,
-                        "category": self._categorize_string(value),
-                    })
-
+                parts = line.split(None, 1)
+                if len(parts) == 2:
+                    try:
+                        offset = int(parts[0], 16)
+                        value = parts[1]
+                    except ValueError:
+                        continue
+                    if len(value) >= min_len:
+                        results.append({
+                            "offset": offset,
+                            "hex": hex(offset),
+                            "value": value,
+                            "category": self._categorize_string(value),
+                            "encoding": enc,
+                        })
         return results
 
     def _extract_strings_manual(self, min_len: int) -> List[Dict]:
@@ -361,6 +398,25 @@ class BinaryParser:
             pass
 
         return results
+
+    def section_entropy(self, data: bytes) -> float:
+        """Entropie de Shannon d'une section (0-8 bits/octet)."""
+        if not data:
+            return 0.0
+        from collections import Counter
+        import math
+        counts = Counter(data)
+        n = len(data)
+        return -sum((c / n) * math.log2(c / n) for c in counts.values())
+
+    def enrich_sections(self, sections: List[Dict]) -> List[Dict]:
+        """Ajoute entropy, flags exécutables, writable à chaque section."""
+        for s in sections:
+            data = s.get("data", b"")
+            s["entropy"] = round(self.section_entropy(data), 3)
+            s["executable"] = bool(s.get("flags", 0) & 0x2)  # SHF_EXECINSTR
+            s["writable"] = bool(s.get("flags", 0) & 0x1)    # SHF_WRITE
+        return sections
 
     def _categorize_string(self, s: str) -> str:
         """Catégoriser une string."""
@@ -585,8 +641,25 @@ class BinaryParser:
 
     def _run_tool(self, cmd: List[str], timeout: int = 20) -> Optional[str]:
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-            return r.stdout if r.returncode == 0 else None
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+            try:
+                stdout, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                import os
+                import signal
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                proc.communicate()
+                return None
+            return stdout if proc.returncode == 0 else None
         except Exception:
             return None
 

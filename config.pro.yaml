@@ -1,8 +1,8 @@
-# r3con v7.2.0 PRO - Configuration complète et puissante
+# r3con v8.0.0 PRO - Configuration complète et puissante
 # Copier vers ~/.r3con/config.yaml pour personnaliser
 # Toutes les valeurs sont surchargeables via env: R3CON_ANALYSIS_TIMEOUT=300
 
-version: "7.2.0"
+version: "8.15.0"
 profile: "auto"  # auto | quick | deep | full | binary | firmware | apk | network | bugbounty
 
 # ── Analyse centrale ──

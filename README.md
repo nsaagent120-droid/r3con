@@ -1,6 +1,77 @@
-# r3con 7.4.0 — Security Research Toolkit
+# r3con 8.17.0 — Security Research Toolkit
 
-> Outil modulaire de recherche en sécurité pour l’audit de code, les binaires, les APK, les firmwares, les réseaux, les malwares, les conteneurs et les rapports.
+> Outil modulaire de recherche en sécurité pour l'audit de code, les binaires, les APK, les firmwares, les réseaux, les malwares, les conteneurs et les rapports.
+
+## Nouveautés v8.0.0
+
+| Fonctionnalité | Description |
+|----------------|-------------|
+| **Cross-Domain Correlator** | Corrélation automatique des findings entre domaines avec détection de chaînes d'attaque |
+| **ML Risk Scorer** | Score de risque prédictif (0-100) avec priorité de remédiation |
+| **AI Finding Analyzer** | Classification automatique + PoC + remédiation intelligente |
+| **Smart RAG v2** | Recherche sémantique avec embeddings TF-IDF |
+| **Autonomous Agent** | Objectif → plan → exécution → rapport automatique |
+| **AI Fuzz Target Analyzer** | Analyse code/ASM → identification targets de fuzzing + corpus intelligent |
+| **Taint Analyzer** | Suivi source → sink pour détecter les flux de données dangereux |
+| **Symbolic Engine** | Exécution symbolique avec z3 pour prouver l'inatteignabilité des chemins |
+| **Call Graph** | Graphe d'appels + analyse interprocedural + complexité cyclomatique |
+| **Threat Intel Feed** | Feed IOC avec support VirusTotal, MISP, hash lookup + enrichissement automatique |
+| **Attack Graph** | Visualisation des chaînes d'attaque en graphe HTML/SVG interactif |
+| **Alert System** | Notifications Slack/Teams/Discord/Email avec filtrage par sévérité |
+| **GitHub Action** | Workflow CI/CD natif avec upload SARIF + détection de critiques |
+| **AFL++ Integration** | Lancement AFL++ avec corpus intelligent + monitoring temps réel |
+| **VirusTotal API** | Analyse réelle de hash, domaines, IPs, URLs via API VirusTotal |
+| **SARIF Export** | Export SARIF 2.1.0 (GitHub Code Scanning) + JIRA |
+| **Scheduled Scans** | Scans périodiques automatiques (horaire, quotidien, hebdomadaire) |
+| **MISP Integration** | API MISP réelle (recherche IOC, publication, synchronisation) |
+| **Plugin Exemple** | Plugin tiers fonctionnel démontrant le système de marketplace |
+| **ML Scorer** | Score de risque ML avec probabilité d'exploitation + ranking intelligent |
+| **Dashboard Temps Réel** | WebSocket + actualisation live des findings et statistiques |
+| **Coverage Fuzzer** | Fuzzing coverage-guided avec guidance IA + AFL++ |
+| **Taint Multi-Fichier** | Analyse de taint cross-fichier + flux inter-fichiers |
+| **Symbolic Z3** | Preuves formelles avec Z3 (buffer overflow, NULL, integer) |
+| **REST API** | API REST pour intégration CI/CD (`/api/v1/scan`, `/api/v1/report`) |
+| **Web Dashboard** | Interface web temps réel (`make dashboard`) |
+| **Threat Intelligence** | Feed MITRE ATT&CK, CVE/NVD, lookup de hash |
+| **Plugin Marketplace** | Système de plugins tiers avec gestion des dépendances |
+
+## Démarrage rapide
+
+```bash
+# Installation
+pip install -e ".[full]"
+
+# Clés API optionnelles (VirusTotal, MISP, webhooks) — sans elles,
+# r3con reste 100% fonctionnel en local, les lookups distants sont désactivés
+export R3CON_VT_API_KEY="votre-cle-virustotal"
+export R3CON_MISP_URL="https://misp.example.com"
+export R3CON_MISP_KEY="votre-cle-misp"
+export R3CON_SLACK_WEBHOOK="https://hooks.slack.com/..."
+export R3CON_TEAMS_WEBHOOK="https://..."
+export R3CON_DISCORD_WEBHOOK="https://..."
+
+# Vérifier ce qui est configuré
+r3con tools doctor
+
+# Lancer une analyse
+r3con scan /path/to/target --profile auto
+
+# Démarrer le dashboard web
+make dashboard
+
+# Démarrer l'API REST
+make api
+```
+
+## API REST
+
+| Endpoint | Méthode | Description |
+|----------|---------|-------------|
+| `/api/v1/scan` | POST | Lance une analyse |
+| `/api/v1/status` | GET | Liste des jobs |
+| `/api/v1/report/:id` | GET | Récupère un rapport |
+| `/api/v1/findings/:id` | GET | Liste les findings |
+| `/api/v1/health` | GET | Santé du service |
 
 [![Python 3.9–3.13](https://img.shields.io/badge/python-3.9%E2%80%933.13-blue.svg)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-121%20passed%2C%203%20skipped-brightgreen.svg)](tests/)
@@ -142,11 +213,23 @@ La CI GitHub exécute la compilation, les tests, Ruff, Pyflakes, Bandit et la co
 | [Manuel technique](docs/MANUEL_TECHNIQUE_v7.2.md) | Architecture, modules, configuration et intégrations |
 | [Guide de release stable](docs/STABLE_RELEASE.md) | Critères de stabilité, validation et exploitation en production |
 | [Sécurité](SECURITY_AUDIT.md) | Limites et recommandations de sécurité |
+| [Éditions](docs/EDITIONS.md) | Séparation Community/Pro (public) ↔ Enterprise (commercial) |
+| [API d'extension](docs/EXTENSION_API.md) | Contrat public v1.0 : hooks, manifeste, découverte |
 | [Journal des changements](CHANGELOG.md) | Historique des versions |
+
+## Éditions
+
+- **Community/Pro** (ce dépôt) : gratuite et ouverte, pour la recherche et les CTF.
+- **Enterprise** (dépôt privé séparé) : SSO/RBAC, flotte de sondes, audit
+  central, conformité et support, greffée via l'API d'extension publique.
+  Aucun code Enterprise n'est présent ici. Voir [docs/EDITIONS.md](docs/EDITIONS.md).
 
 ## Licence
 
 Ce projet est distribué sous licence MIT. Voir [LICENSE](LICENSE).
+La migration vers Apache-2.0 pour l'édition publique est décrite et
+planifiée dans [docs/EDITIONS.md](docs/EDITIONS.md) §6 (accord de tous les
+contributeurs requis).
 
 [1]: https://github.com/nsaagent120-droid/r3con "Dépôt officiel r3con"
 [2]: https://click.palletsprojects.com/ "Documentation Click"

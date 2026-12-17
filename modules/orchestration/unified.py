@@ -389,10 +389,14 @@ class UnifiedOrchestrator:
 
         plan = base_plans.get(profile, base_plans["deep"])
 
+        # Add ghidra to plan if enabled
+        if self.config.is_tool_enabled("ghidra") and "ghidra" not in plan:
+            plan = list(plan) + ["ghidra"]
+
         # Filter by enabled tools and chaining
         if not self.chaining:
             # Only core tasks if no chaining
-            core_only = {"identify", "strings", "imports", "protections", "source_audit", "firmware_identify", "network_internal"}
+            core_only = {"identify", "strings", "imports", "protections", "source_audit", "firmware_identify", "network_internal", "r2"}
             plan = [t for t in plan if t in core_only]
 
         # Filter by tool availability from config

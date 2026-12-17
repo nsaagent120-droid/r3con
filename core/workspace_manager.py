@@ -258,12 +258,12 @@ class Workspace:
         seen = set()
         for f in existing:
             key = f"{f.get('type')}:{f.get('description','')[:100]}:{f.get('file','')}:{f.get('line','')}"
-            seen.add(hashlib.md5(key.encode()).hexdigest())
+            seen.add(hashlib.md5(key.encode(), usedforsecurity=False).hexdigest())
 
         added = 0
         for f in findings:
             key = f"{f.get('type')}:{f.get('description','')[:100]}:{f.get('file','')}:{f.get('line','')}"
-            h = hashlib.md5(key.encode()).hexdigest()
+            h = hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()
             if h not in seen:
                 f["workspace"] = self.name
                 f["source"] = source

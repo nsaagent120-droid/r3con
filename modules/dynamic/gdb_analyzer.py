@@ -62,6 +62,34 @@ def _detect_framework() -> str:
     return 'vanilla'
 
 
+DANGEROUS_FUNCTIONS = {
+    'gets': 'CRITICAL', 'strcpy': 'HIGH', 'strcat': 'HIGH', 'sprintf': 'HIGH',
+    'vsprintf': 'HIGH', 'scanf': 'MED', 'memcpy': 'MED', 'alloca': 'MED',
+    'system': 'CRITICAL', 'execve': 'CRITICAL', 'popen': 'CRITICAL',
+    'setuid': 'MED', 'setgid': 'MED', 'tmpnam': 'MED', 'mktemp': 'MED',
+    'access': 'LOW', 'chmod': 'LOW', 'strncpy': 'LOW',
+}
+
+HEAP_CORRUPTION_MARKERS = (
+    'corrupted size vs. prev_size',
+    'double free or corruption',
+    'double free detected',
+    'invalid next size',
+    'malloc(): memory corruption',
+    'free(): invalid pointer',
+    'free(): invalid next size',
+    'munmap_chunk(): invalid pointer',
+    'realloc(): invalid pointer',
+    'malloc_consolidate(): invalid chunk size',
+    'corrupted top size',
+    'unaligned tcache chunk',
+    'corrupted tcache',
+    'free(): invalid tcache',
+    'corrupted double-linked list',
+    'free(): invalid reverse',
+)
+
+
 def generate_cyclic_pattern(length: int = 200) -> bytes:
     """Generate De Bruijn cyclic pattern - FIXED: proper unique 4-byte sequences."""
     # De Bruijn sequence for alphabet A-Z, a-z, 0-9 gives good coverage
@@ -483,7 +511,9 @@ class DynamicAnalyzer:
         
         return result
 
-    def analyze_heap(self) -> Dict:
+    def analyze_heap(self, input_data: Optional[str] = None,
+                     args: Optional[List[str]] = None,
+                     timeout: int = 20) -> Dict:
         if not self.available:
             return self._offline_result("analyze_heap")
         if not self._binary_path_validated:
@@ -503,12 +533,39 @@ class DynamicAnalyzer:
             'peda': 'xinfo $rsp\n',
             'vanilla': 'info heap\n',
         }.get(self.framework, 'info heap\n')
-        script = f"set pagination off\nset disable-randomization off\nfile {shlex.quote(self.binary)}\nstart\n{heap_cmd}\nquit\n"
-        output = _run_gdb(script, timeout=20)
+        # Livrer stdin depuis un fichier 0o600 si demandé (glibc abort si corruption)
+        input_file = None
+        if input_data is not None:
+            input_file = tempfile.NamedTemporaryFile(mode='w', suffix='.stdin', delete=False, encoding='utf-8')
+            os.chmod(input_file.name, 0o600)
+            input_file.write(input_data)
+            input_file.write('\n')
+            input_file.close()
+        args_command = "set args " + " ".join(shlex.quote(a) for a in args) + "\n" if args else ""
+        run_command = "run"
+        if input_file:
+            run_command += f" < {shlex.quote(input_file.name)}"
+        script = (
+            f"set pagination off\nset disable-randomization off\n"
+            f"handle SIGABRT stop print nopass\n"
+            f"file {shlex.quote(self.binary)}\n{args_command}start\n{run_command}\n{heap_cmd}\nquit\n"
+        )
+        try:
+            output = _run_gdb(script, timeout=timeout)
+        finally:
+            if input_file:
+                try:
+                    os.unlink(input_file.name)
+                except OSError:
+                    pass
+        corruption = self._detect_heap_corruption(output)
         return {
             'raw_output': output,
             'framework': self.framework,
             'heap_info': self._parse_heap_info(output),
+            'corruption_detected': bool(corruption),
+            'corruption_markers': corruption,
+            'executed_with_input': input_data is not None or bool(args),
         }
 
     def _get_heap_info_fallback(self) -> Dict:
@@ -691,6 +748,181 @@ class DynamicAnalyzer:
             'raw_output': output,
             'triggered': 'Hardware watchpoint' in (output or ''),
             'registers': self._parse_registers(output),
+        }
+
+    def _detect_heap_corruption(self, output: str) -> List[str]:
+        """Détecter les marqueurs glibc/pwndbg de corruption heap."""
+        if not output:
+            return []
+        low = output.lower()
+        return [m for m in HEAP_CORRUPTION_MARKERS if m.lower() in low]
+
+    def guard_dangerous_functions(self, input_data: Optional[str] = None,
+                                  args: Optional[List[str]] = None,
+                                  functions: Optional[List[str]] = None,
+                                  timeout: int = 30) -> Dict:
+        """Breakpoints conditionnels sur les fonctions dangereuses.
+
+        Chaque appel (strcpy, system, gets, ...) est loggé avec arguments et
+        backtrace, puis l'exécution continue — détection d'usage à l'exécution.
+        """
+        if not self.available:
+            return self._offline_result("guard_dangerous_functions")
+        if not self._binary_path_validated:
+            return {'error': 'Binary validation failed', 'available': False}
+        targets = list(functions) if functions else list(DANGEROUS_FUNCTIONS)
+        targets = [f for f in targets if re.match(r'^[a-zA-Z0-9_@.]+$', f)][:30]
+        if not targets:
+            return {'error': 'No valid target functions', 'available': False}
+
+        is64 = self._binary_is_64bit()
+        arg_regs = ('$rdi', '$rsi', '$rdx') if is64 else ('$eax', '$ebx', '$ecx')
+        bp_lines = []
+        for fn in targets:
+            bp_lines.append(f"break {fn}")
+            bp_lines.append("commands")
+            bp_lines.append(" silent")
+            bp_lines.append(
+                f' printf "[R3CON-CALL] {fn} %s %s %s\\n", '
+                f'(void*){arg_regs[0]}, (void*){arg_regs[1]}, (void*){arg_regs[2]}'
+            )
+            bp_lines.append(" bt 3")
+            bp_lines.append(" continue")
+            bp_lines.append(" end")
+
+        input_file = None
+        if input_data is not None:
+            input_file = tempfile.NamedTemporaryFile(mode='w', suffix='.stdin', delete=False, encoding='utf-8')
+            os.chmod(input_file.name, 0o600)
+            input_file.write(input_data)
+            input_file.write('\n')
+            input_file.close()
+        args_command = "set args " + " ".join(shlex.quote(a) for a in args) + "\n" if args else ""
+        run_command = "run"
+        if input_file:
+            run_command += f" < {shlex.quote(input_file.name)}"
+
+        script = (
+            f"set pagination off\nset disable-randomization off\nset breakpoint pending on\n"
+            f"file {shlex.quote(self.binary)}\n{args_command}"
+            + "\n".join(bp_lines) + f"\n{run_command}\nquit\n"
+        )
+        try:
+            output = _run_gdb(script, timeout=timeout)
+        finally:
+            if input_file:
+                try:
+                    os.unlink(input_file.name)
+                except OSError:
+                    pass
+
+        calls = self._parse_guard_calls(output or "")
+        return {
+            'functions_guarded': targets,
+            'input_tested': input_data[:100] if input_data else None,
+            'calls_observed': len(calls),
+            'calls': calls,
+            'dangerous_callers': sorted({c['function'] for c in calls}),
+            'raw_output': output,
+        }
+
+    def _parse_guard_calls(self, output: str) -> List[Dict]:
+        """Parser les appels loggés par guard_dangerous_functions."""
+        calls = []
+        lines = output.splitlines()
+        for idx, line in enumerate(lines):
+            m = re.search(r'\[R3CON-CALL\]\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)', line)
+            if not m:
+                continue
+            fn, a0, a1, a2 = m.groups()
+            caller = None
+            for look in lines[idx + 1: idx + 6]:
+                bt = re.match(r'#1\s+0x[0-9a-fA-F]+\s+in\s+(\S+)', look)
+                if bt:
+                    caller = bt.group(1)
+                    break
+            calls.append({
+                'function': fn,
+                'severity': DANGEROUS_FUNCTIONS.get(fn, 'INFO'),
+                'arg0': a0, 'arg1': a1, 'arg2': a2,
+                'caller': caller,
+            })
+        return calls[:200]
+
+    def _binary_is_64bit(self) -> bool:
+        """Déduire ELF32/ELF64 sans exécuter la cible (en-tête brut)."""
+        try:
+            with open(self.binary, 'rb') as f:
+                hdr = f.read(20)
+            if hdr[:4] == b'\x7fELF':
+                return hdr[4] == 2
+            if hdr[:2] == b'MZ':
+                return True  # PE : supposé x64 par défaut
+        except OSError:
+            pass
+        return True
+
+    def trace_calls(self, function_name: str = "main", max_calls: int = 50,
+                    input_data: Optional[str] = None,
+                    args: Optional[List[str]] = None,
+                    timeout: int = 40) -> Dict:
+        """Tracer les appels de fonctions avec registres et caller."""
+        if not self.available:
+            return self._offline_result("trace_calls")
+        if not self._binary_path_validated:
+            return {'error': 'Binary validation failed', 'available': False}
+        if not re.match(r'^[a-zA-Z0-9_@.:$]+$', function_name):
+            return {'error': 'Invalid function name', 'available': False}
+        max_calls = max(1, min(int(max_calls), 500))
+
+        input_file = None
+        if input_data is not None:
+            input_file = tempfile.NamedTemporaryFile(mode='w', suffix='.stdin', delete=False, encoding='utf-8')
+            os.chmod(input_file.name, 0o600)
+            input_file.write(input_data)
+            input_file.write('\n')
+            input_file.close()
+        args_command = "set args " + " ".join(shlex.quote(a) for a in args) + "\n" if args else ""
+        run_command = "run"
+        if input_file:
+            run_command += f" < {shlex.quote(input_file.name)}"
+
+        script = (
+            f"set pagination off\nset disassembly-flavor intel\nset disable-randomization off\n"
+            f"file {shlex.quote(self.binary)}\n{args_command}"
+            f"break {shlex.quote(function_name)}\nrun\n"
+            # 'display/5i $pc' + stepi : trace d'instructions avec appel visible
+            f"display/5i $pc\n"
+            + "\n".join(f"stepi\nprintf \"[R3CON-STEP] rdi=%p rsi=%p rax=%p\\n\", $rdi, $rsi, $rax" for _ in range(max_calls)) +
+            f"\nquit\n"
+        )
+        try:
+            output = _run_gdb(script, timeout=timeout)
+        finally:
+            if input_file:
+                try:
+                    os.unlink(input_file.name)
+                except OSError:
+                    pass
+
+        steps = []
+        for line in (output or "").splitlines():
+            if "[R3CON-STEP]" in line:
+                m = re.search(r'rdi=(\S+) rsi=(\S+) rax=(\S+)', line)
+                if m:
+                    steps.append({'rdi': m.group(1), 'rsi': m.group(2), 'rax': m.group(3)})
+            elif "=>" in line:
+                steps.append({'insn': line.strip()})
+
+        calls = [s for s in steps if 'insn' in s and 'call' in s.get('insn', '').lower()]
+        return {
+            'function': function_name,
+            'steps_requested': max_calls,
+            'steps_observed': len([s for s in steps if 'insn' in s]),
+            'calls_observed': len(calls),
+            'call_trace': calls[:100],
+            'register_log': [s for s in steps if 'rdi' in s][:100],
+            'raw_output': output,
         }
 
     def generate_gdb_script(self, mode: str = 'debug', breakpoints: List[str] = None) -> str:

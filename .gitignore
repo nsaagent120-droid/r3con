@@ -69,3 +69,6 @@ $RECYCLE.BIN/
 *.tar.gz
 *.tgz
 *.rar
+
+# GDB history
+.gdb_history

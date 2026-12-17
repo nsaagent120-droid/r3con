@@ -166,6 +166,6 @@ class TLSAnalyzer:
         # This is a simplified version - real JA3 needs full parsing
         # For now, hash of client hello
         try:
-            return hashlib.md5(client_hello).hexdigest()
+            return hashlib.md5(client_hello, usedforsecurity=False).hexdigest()
         except Exception:
             return ""

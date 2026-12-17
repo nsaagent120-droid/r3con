@@ -31,8 +31,8 @@ def dashboard_start(host, port, no_websocket, debug):
             info("WebSocket disabled - using polling fallback")
             app.run(host=host, port=port, debug=debug, use_reloader=False)
         else:
-            from modules.web.dashboard_v2 import create_app_v2
-            app, socketio = create_app_v2()
+            from modules.web.dashboard import start_dashboard
+            app, socketio = start_dashboard(host=host, port=port)
 
             if socketio:
                 info(f"Starting dashboard with WebSocket real-time on http://{host}:{port}")

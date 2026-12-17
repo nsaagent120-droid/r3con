@@ -172,3 +172,7 @@ class OfflineCVEDB:
             },
             "cwe_top25": self.get_stats()["by_cwe"],
         }
+
+# Backwards-compat aliases
+CVEDatabase = OfflineCVEDB
+CVE_PATTERNS = CVE_PATTERNS_PRO

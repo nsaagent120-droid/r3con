@@ -356,7 +356,7 @@ class FuzzingManager:
             h.update(str(len(data)).encode())
             return h.hexdigest()[:16]
         except Exception:
-            return hashlib.md5(str(crash_file.stat().st_size).encode()).hexdigest()[:16]
+            return hashlib.md5(str(crash_file.stat().st_size).encode(), usedforsecurity=False).hexdigest()[:16]
 
     def triage_crashes(self, campaign_name: str, workspace: Optional[str] = None) -> Dict[str, Any]:
         """Triage crashes: déduplication, classification, exploitabilité."""

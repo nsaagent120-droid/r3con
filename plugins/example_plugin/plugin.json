@@ -1,0 +1,9 @@
+{
+  "name": "example_plugin",
+  "version": "1.0.0",
+  "author": "r3con",
+  "description": "Example plugin demonstrating the r3con plugin system",
+  "entry_point": "main.py",
+  "dependencies": [],
+  "category": "analysis"
+}

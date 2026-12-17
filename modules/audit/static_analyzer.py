@@ -120,6 +120,36 @@ class StaticAnalyzer:
             (r'\batoi\s*\(',       "LOW",     "Integer Parsing", "atoi() has no error detection — use strtol()"),
             (r'\bstrncpy\s*\([^,]+,[^,]+,\s*sizeof', "LOW", "Potential strncpy null-termination", "strncpy may not null-terminate — ensure explicit null byte"),
             (r'\bmemcpy\s*\([^,]+,[^,]+,\s*strlen', "HIGH", "Buffer Overflow via memcpy+strlen", "memcpy with strlen without +1 may overflow if dest is strlen-sized"),
+            # Nouveaux patterns
+            (r'\bstrncpy\s*\([^,]+,[^,]+,\s*sizeof\s*\(\s*[^)]+\s*\)\s*-\s*1\s*\)', "LOW", "strncpy safe pattern", "strncpy with sizeof-1 is safe if null-termination is explicit"),
+            (r'\bmemset\s*\([^,]+,\s*0,\s*sizeof\s*\(\s*[^)]+\s*\)\s*\)', "INFO", "memset safe pattern", "memset with sizeof is safe"),
+            (r'\bstrlcpy\s*\(', "INFO", "strlcpy safe", "strlcpy is the safe alternative"),
+            (r'\bsnprintf\s*\(', "INFO", "snprintf safe", "snprintf with size limit is safe"),
+            (r'\bfgets\s*\([^,]+,\s*sizeof\s*\(\s*[^)]+\s*\)', "INFO", "fgets safe", "fgets with sizeof is safe"),
+            (r'\bstrncat\s*\([^,]+,[^,]+,\s*sizeof\s*\(\s*[^)]+\s*\)\s*-\s*strlen', "LOW", "strncat potential issue", "strncat with sizeof-strlen may still overflow if dest is full"),
+            (r'\bvsprintf\s*\(', "HIGH", "Buffer Overflow", "vsprintf() — use vsnprintf() with explicit size"),
+            (r'\bgets\s*\(\s*stdin\s*\)', "CRITICAL", "Stack Buffer Overflow", "gets(stdin) — immediate stack overflow risk"),
+            (r'\bstrcpy\s*\([^,]+,\s*argv\s*\[', "CRITICAL", "Command Injection via argv", "strcpy with argv — command injection if argv is user-controlled"),
+            (r'\bsystem\s*\(\s*argv', "CRITICAL", "Command Injection via argv", "system(argv) — command injection if argv is user-controlled"),
+            (r'\bmemcpy\s*\([^,]+,\s*[^,]+,\s*[^,]+\s*\*\s*sizeof', "MED", "Potential memcpy overflow", "memcpy with multiplication — check for integer overflow in size calculation"),
+            (r'\bstrncpy\s*\([^,]+,\s*[^,]+,\s*[^,]+\s*-\s*1\s*\)', "LOW", "strncpy with -1", "strncpy with size-1 — verify null-termination"),
+            (r'\bgets\s*\(\s*[^)]+\s*\)', "CRITICAL", "Stack Buffer Overflow", "gets() with any argument — stack overflow risk"),
+            (r'\bstrcpy\s*\([^,]+,\s*getenv', "HIGH", "strcpy with getenv", "strcpy(getenv()) — environment variable injection risk"),
+            (r'\bstrcat\s*\([^,]+,\s*getenv', "HIGH", "strcat with getenv", "strcat(getenv()) — environment variable injection risk"),
+            (r'\bsprintf\s*\([^,]+,\s*getenv', "HIGH", "sprintf with getenv", "sprintf(getenv()) — environment variable injection risk"),
+            (r'\bmemcpy\s*\([^,]+,\s*[^,]+,\s*strlen\s*\(\s*[^)]+\s*\)\s*\+\s*1\s*\)', "INFO", "memcpy safe pattern", "memcpy with strlen+1 is safe for null-terminated strings"),
+            (r'\bstrncpy\s*\([^,]+,\s*[^,]+,\s*sizeof\s*\(\s*[^)]+\s*\)\s*\)', "LOW", "strncpy with sizeof", "strncpy with sizeof — verify null-termination if source is exactly sizeof"),
+            (r'\bgets\s*\(\s*stdin\s*\)', "CRITICAL", "Stack Buffer Overflow", "gets(stdin) — immediate stack overflow risk"),
+            (r'\bstrcpy\s*\([^,]+,\s*argv\s*\[', "CRITICAL", "Command Injection via argv", "strcpy with argv — command injection if argv is user-controlled"),
+            (r'\bsystem\s*\(\s*argv', "CRITICAL", "Command Injection via argv", "system(argv) — command injection if argv is user-controlled"),
+            (r'\bmemcpy\s*\([^,]+,\s*[^,]+,\s*[^,]+\s*\*\s*sizeof', "MED", "Potential memcpy overflow", "memcpy with multiplication — check for integer overflow in size calculation"),
+            (r'\bstrncpy\s*\([^,]+,\s*[^,]+,\s*[^,]+\s*-\s*1\s*\)', "LOW", "strncpy with -1", "strncpy with size-1 — verify null-termination"),
+            (r'\bgets\s*\(\s*[^)]+\s*\)', "CRITICAL", "Stack Buffer Overflow", "gets() with any argument — stack overflow risk"),
+            (r'\bstrcpy\s*\([^,]+,\s*getenv', "HIGH", "strcpy with getenv", "strcpy(getenv()) — environment variable injection risk"),
+            (r'\bstrcat\s*\([^,]+,\s*getenv', "HIGH", "strcat with getenv", "strcat(getenv()) — environment variable injection risk"),
+            (r'\bsprintf\s*\([^,]+,\s*getenv', "HIGH", "sprintf with getenv", "sprintf(getenv()) — environment variable injection risk"),
+            (r'\bmemcpy\s*\([^,]+,\s*[^,]+,\s*strlen\s*\(\s*[^)]+\s*\)\s*\+\s*1\s*\)', "INFO", "memcpy safe pattern", "memcpy with strlen+1 is safe for null-terminated strings"),
+            (r'\bstrncpy\s*\([^,]+,\s*[^,]+,\s*sizeof\s*\(\s*[^)]+\s*\)\s*\)', "LOW", "strncpy with sizeof", "strncpy with sizeof — verify null-termination if source is exactly sizeof"),
         ]
         for i, line in enumerate(lines, 1):
             # Skip comments
@@ -187,24 +217,34 @@ class StaticAnalyzer:
                 })
         return findings
 
+    # Position de l'argument format selon la fonction (0-based).
+    # fprintf(stream, fmt) et sprintf/snprintf(dst, fmt) : le format est en 2e.
+    FMT_ARG_INDEX = {"printf": 0, "syslog": 0, "err": 0, "warn": 0,
+                     "fprintf": 1, "sprintf": 1, "snprintf": 2}
+
     def _check_format_strings(self, lines):
         findings = []
         FMT_FUNCS = r'\b(printf|fprintf|syslog|err|warn|sprintf|snprintf)\s*\('
         for i, line in enumerate(lines, 1):
-            if re.search(FMT_FUNCS, line):
-                m = re.search(FMT_FUNCS, line)
-                if m:
-                    rest = line[m.end():].strip()
-                    # If rest doesn't start with " and contains a variable that could be user-controlled
-                    if rest and not rest.startswith('"'):
-                        # Check if it's a single variable (user-controlled)
-                        if re.match(r'^\w+\s*\)', rest) or re.match(r'^\w+\s*,', rest):
-                            findings.append({
-                                "severity": "HIGH", "type": "Format String",
-                                "line": i,
-                                "description": "User-controlled format arg — stack read/write primitive",
-                                "recommendation": 'Use printf("%s", var) instead of printf(var)'
-                            })
+            m = re.search(FMT_FUNCS, line)
+            if not m:
+                continue
+            func = m.group(1)
+            arg_str = line[m.end():].rsplit(")", 1)[0]
+            args = [a.strip() for a in arg_str.split(",")]
+            idx = self.FMT_ARG_INDEX.get(func, 0)
+            if idx >= len(args):
+                continue
+            fmt_arg = args[idx]
+            # Vulnérable seulement si le FORMAT lui-même est une variable nue
+            # (pas un littéral "...", pas stderr/buf, pas une expression sûre)
+            if re.fullmatch(r'[A-Za-z_]\w*', fmt_arg):
+                findings.append({
+                    "severity": "HIGH", "type": "Format String",
+                    "line": i,
+                    "description": f"User-controlled format arg '{fmt_arg}' — stack read/write primitive",
+                    "recommendation": 'Use printf("%s", var) instead of printf(var)'
+                })
         return findings
 
     def _check_dangerous_funcs(self, lines):
@@ -532,19 +572,14 @@ class StaticAnalyzer:
                 from modules.knowledge.cve_db import CVEDatabase
                 db = CVEDatabase()
                 if file_path and os.path.isfile(file_path):
-                    cve_findings = db.search(file_path, min_confidence=0.3)
-                else:
-                    # Temp file
-                    with tempfile.NamedTemporaryFile(mode='w', suffix='.c', delete=False) as tf:
-                        tf.write(code[:500000])
-                        tf_path = tf.name
                     try:
-                        cve_findings = db.search(tf_path, min_confidence=0.3)
-                    finally:
-                        try:
-                            os.unlink(tf_path)
-                        except Exception:
-                            pass
+                        with open(file_path, "r", errors="ignore") as _f:
+                            _content = _f.read(500000)
+                    except Exception:
+                        _content = code[:500000]
+                else:
+                    _content = code[:500000]
+                cve_findings = db.search(_content, min_confidence=0.3)
                 extra_findings.extend(cve_findings)
                 knowledge_stats["cve_db"] = {"patterns": len(db.get_stats()), "hits": len(cve_findings)}
             except Exception as e:

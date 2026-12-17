@@ -1,0 +1,98 @@
+{
+  "schema_version": "1.1",
+  "tools": [
+    {
+      "tool": "file",
+      "purpose": "Détection de format",
+      "available": true,
+      "path": "/usr/bin/file",
+      "version": "file-5.46"
+    },
+    {
+      "tool": "strings",
+      "purpose": "Chaînes embarquées",
+      "available": true,
+      "path": "/usr/bin/strings",
+      "version": "GNU strings (GNU Binutils for Debian) 2.44"
+    },
+    {
+      "tool": "readelf",
+      "purpose": "Métadonnées ELF",
+      "available": true,
+      "path": "/usr/bin/readelf",
+      "version": "GNU readelf (GNU Binutils for Debian) 2.44"
+    },
+    {
+      "tool": "objdump",
+      "purpose": "Désassemblage",
+      "available": true,
+      "path": "/usr/bin/objdump",
+      "version": "GNU objdump (GNU Binutils for Debian) 2.44"
+    },
+    {
+      "tool": "checksec",
+      "purpose": "Protections binaires",
+      "available": true,
+      "path": "/usr/bin/checksec",
+      "version": "Usage: checksec [--format={cli,csv,xml,json}] [OPTION]"
+    },
+    {
+      "tool": "r2",
+      "purpose": "Reverse engineering",
+      "available": true,
+      "path": "/usr/bin/r2",
+      "version": "error"
+    },
+    {
+      "tool": "rizin",
+      "purpose": "Reverse engineering alternatif",
+      "available": true,
+      "path": "/usr/bin/rizin",
+      "version": "error"
+    },
+    {
+      "tool": "gdb",
+      "purpose": "Analyse dynamique",
+      "available": true,
+      "path": "/usr/bin/gdb",
+      "version": "GNU gdb (Debian 17.2-1~bpo13+1) 17.2"
+    },
+    {
+      "tool": "binwalk",
+      "purpose": "Firmware",
+      "available": true,
+      "path": "/usr/bin/binwalk",
+      "version": "installed (plugin/config)"
+    },
+    {
+      "tool": "tshark",
+      "purpose": "PCAP/réseau",
+      "available": true,
+      "path": "/usr/bin/tshark",
+      "version": "error"
+    },
+    {
+      "tool": "nuclei",
+      "purpose": "Scanner web",
+      "available": false,
+      "path": "",
+      "version": null
+    },
+    {
+      "tool": "ghidra",
+      "purpose": "Décompilation avancée",
+      "available": true,
+      "path": "/usr/bin/ghidra",
+      "version": "installed (plugin/config)"
+    }
+  ],
+  "available": 11,
+  "total": 12,
+  "python_features": {
+    "capstone": true,
+    "lief": true,
+    "yara-python": true,
+    "z3": true
+  },
+  "generated_utc": "2026-09-29T19:51:49.151480+00:00"
+}

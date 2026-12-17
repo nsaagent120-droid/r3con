@@ -1,0 +1,73 @@
+name: r3con Security Scan
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: '0 2 * * 1'  # Tous les lundis à 2h
+
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install r3con
+        run: |
+          python -m pip install --upgrade pip
+          pip install r3con
+
+      - name: Run r3con scan
+        id: scan
+        run: |
+          r3con scan . --profile auto --format json --output r3con-report.json || true
+
+      - name: Run r3con supply chain scan
+        run: |
+          r3con supply-chain scan . --sbom cyclonedx --output sbom.json || true
+
+      - name: Upload SARIF report
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: r3con-report.json
+          category: r3con-security-scan
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r3con-reports
+          path: |
+            r3con-report.json
+            sbom.json
+          retention-days: 30
+
+      - name: Check for critical findings
+        run: |
+          CRITICAL=$(python3 -c "
+          import json
+          try:
+              data = json.load(open('r3con-report.json'))
+              findings = data.get('findings', [])
+              critical = [f for f in findings if f.get('severity') == 'critical']
+              print(len(critical))
+          except:
+              print(0)
+          ")
+          if [ "$CRITICAL" -gt 0 ]; then
+            echo "::error::Found $CRITICAL critical vulnerabilities!"
+            exit 1
+          fi

@@ -107,12 +107,12 @@ class ProtocolAnalyzer:
         except (OSError, ValueError, struct.error) as exc:
             return {"status": "error", "error": "invalid_pcap", "detail": str(exc)}
 
-        flows = defaultdict(lambda: {"packets": 0, "bytes": 0, "protocol": "", "payloads": []})
+        flows = defaultdict(lambda: {"packets": 0, "bytes": 0, "protocol": "", "payloads": [], "timestamps": []})
         protocols = Counter()
         findings = []
         tcp_streams = defaultdict(list)  # For reassembly
         
-        for pkt in packets:
+        for ts, pkt in packets:
             parsed = self._parse_packet(pkt, linktype)
             if not parsed:
                 continue
@@ -121,6 +121,8 @@ class ProtocolAnalyzer:
             flow["packets"] += 1
             flow["bytes"] += parsed["payload_len"]
             flow["protocol"] = parsed["protocol"]
+            if ts:
+                flow["timestamps"].append(ts)
             # Keep small payload sample for analysis
             if parsed["payload_len"] > 0 and len(flow["payloads"]) < 5:
                 flow["payloads"].append(parsed["payload"][:200])
@@ -149,6 +151,13 @@ class ProtocolAnalyzer:
         cred_findings = self._analyze_tcp_streams(tcp_streams)
         findings.extend(cred_findings)
 
+        # Beaconing temporel (CoV des intervalles inter-arrivée)
+        beacon_findings = self._detect_temporal_beacons(flows)
+        findings.extend(beacon_findings)
+
+        # Carving de fichiers depuis les flux TCP (magic bytes)
+        carved = self._carve_files(tcp_streams)
+
         return {
             "status": "ok",
             "path": str(self.path),
@@ -163,14 +172,140 @@ class ProtocolAnalyzer:
                 for k, v in flows.items()
             ][:5000],
             "findings": self._dedupe_findings(findings),
-            "iocs": self._extract_iocs(packets),
+            "iocs": self._extract_iocs([p for _ts, p in packets]),
             "tcp_streams_count": len(tcp_streams),
+            "carved_files": carved,
+            "beacons": [f for f in findings if f.get("type") == "c2_beacon_temporal"],
             "stats": {
                 "total_flows": len(flows),
                 "total_packets": len(packets),
                 "protocols_count": len(protocols),
+                "carved_files": len(carved),
             }
         }
+
+    def _detect_temporal_beacons(self, flows: Dict) -> List[Dict]:
+        """Détecter le beaconing C2 par régularité temporelle (CoV des intervalles).
+
+        Le vrai signal C2 : intervalles quasi-constants entre callbacks. CoV
+        (std/mean) < 0.15 sur >= 5 intervalles = beacon hautement suspect.
+        Un transfert régulier a un CoV élevé (paquets dépendants du réseau).
+
+        Regroupement par (src, dst, dport) : un beacon ouvre une nouvelle
+        connexion (sport différent) à chaque callback, donc le 5-tuple
+        complet disperserait les paquets et masquerait la périodicité.
+        """
+        grouped = defaultdict(list)
+        for key, flow in flows.items():
+            ts = flow.get("timestamps") or []
+            grouped[(key[0], key[2], key[3])].extend(ts)
+
+        findings = []
+        for (src, dst, port), ts in grouped.items():
+            ts = sorted(ts)
+            if len(ts) < 6:
+                continue
+            intervals = [b - a for a, b in zip(ts, ts[1:]) if b > a]
+            if len(intervals) < 5:
+                continue
+            mean = sum(intervals) / len(intervals)
+            if mean <= 0:
+                continue
+            var = sum((x - mean) ** 2 for x in intervals) / len(intervals)
+            cov = (var ** 0.5) / mean
+            if cov < 0.15:
+                findings.append({
+                    "type": "c2_beacon_temporal",
+                    "severity": "HIGH",
+                    "rule": "temporal_beacon",
+                    "description": (
+                        f"Beaconing C2 probable : {len(intervals)} intervalles "
+                        f"~{mean:.1f}s, CoV={cov:.3f} (< 0.15)"
+                    ),
+                    "src": src, "dst": dst, "port": port,
+                    "interval_mean_s": round(mean, 3),
+                    "interval_cov": round(cov, 4),
+                    "intervals_observed": len(intervals),
+                })
+        return findings
+
+    FILE_MAGIC = (
+        (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
+        (b"\xff\xd8\xff", "jpg", "image/jpeg"),
+        (b"GIF87a", "gif", "image/gif"),
+        (b"GIF89a", "gif", "image/gif"),
+        (b"%PDF-", "pdf", "application/pdf"),
+        (b"PK\x03\x04", "zip", "application/zip"),
+        (b"PK\x05\x06", "zip", "application/zip"),
+        (b"\x1f\x8b", "gz", "application/gzip"),
+        (b"BZh", "bz2", "application/x-bzip2"),
+        (b"\xfd7zXZ", "xz", "application/x-xz"),
+        (b"Rar!\x1a\x07", "rar", "application/vnd.rar"),
+        (b"7z\xbc\xaf\x27\x1c", "7z", "application/x-7z-compressed"),
+        (b"\x7fELF", "elf", "application/x-elf"),
+        (b"MZ", "pe", "application/x-dosexec"),
+        (b"\xca\xfe\xba\xbe", "macho-fat", "application/x-mach-binary"),
+        (b"\xcf\xfa\xed\xfe", "macho", "application/x-mach-binary"),
+        (b"\xd0\xcf\x11\xe0", "doc", "application/msword"),
+        (b"SQLite format 3\x00", "sqlite", "application/vnd.sqlite3"),
+        (b"\x00\x00\x01\x00", "ico", "image/vnd.microsoft.icon"),
+        (b"RIFF", "riff", "application/octet-stream"),  # wav/avi
+        (b"OggS", "ogg", "application/ogg"),
+        (b"\x00asm", "wasm", "application/wasm"),
+    )
+
+    def _carve_files(self, streams: Dict, min_size: int = 16) -> List[Dict]:
+        """Carver les fichiers depuis les flux TCP reassemblés (magic bytes).
+
+        Détecte les en-têtes connus (PNG/PDF/ZIP/ELF/PE...) et extrait la
+        chaîne utile jusqu'à fin naturelle ou limite de taille.
+        """
+        carved = []
+        for stream_key, payloads in streams.items():
+            blob = b"".join(payloads)[:262144]
+            if len(blob) < min_size:
+                continue
+            # Chercher chaque magic dans le blob (y compris après en-têtes HTTP)
+            for magic, ext, mime in self.FILE_MAGIC:
+                start = 0
+                while True:
+                    idx = blob.find(magic, start)
+                    if idx == -1:
+                        break
+                    data = self._truncate_at_natural_end(blob[idx:], ext)
+                    if len(data) >= min_size:
+                        import hashlib
+                        carved.append({
+                            "stream": f"{stream_key[0][0]}:{stream_key[0][1]}<->{stream_key[1][0]}:{stream_key[1][1]}",
+                            "type": ext,
+                            "mime": mime,
+                            "offset_in_stream": idx,
+                            "size": len(data),
+                            "sha256": hashlib.sha256(data).hexdigest(),
+                            "magic_hex": magic.hex(),
+                        })
+                    start = idx + 1
+        # Limiter : une entrée par (stream, type) conservant la plus grosse
+        best = {}
+        for c in carved:
+            k = (c["stream"], c["type"])
+            if k not in best or c["size"] > best[k]["size"]:
+                best[k] = c
+        return sorted(best.values(), key=lambda c: -c["size"])[:100]
+
+    def _truncate_at_natural_end(self, data: bytes, ext: str) -> bytes:
+        """Tronquer à la fin naturelle du format quand elle est connue."""
+        if ext == "zip":
+            end = data.rfind(b"PK\x05\x06")  # End of central directory
+            if end != -1:
+                return data[:end + 22]
+        elif ext == "gz":
+            # gzip : chercher le CRC32 + ISIZE finaux (8 derniers octets du bloc)
+            end = data.rfind(b"\x1f\x8b\x08")
+            if end != -1:
+                return data  # pas de borne fiable sans décompression
+        # Pas de borne naturelle : conserver un maximum raisonnable
+        return data[:65536]
 
     def _linktype_name(self, linktype: int) -> str:
         names = {
@@ -214,7 +349,7 @@ class ProtocolAnalyzer:
                     break
         return findings
 
-    def _read_pcap(self) -> Tuple[List[bytes], int, bool]:
+    def _read_pcap(self) -> Tuple[List[Tuple[float, bytes]], int, bool]:
         with self.path.open("rb") as fh:
             data = fh.read(self.max_bytes)
         if len(data) < 24:
@@ -241,6 +376,7 @@ class ProtocolAnalyzer:
             if snaplen > 10*1024*1024:
                 raise ValueError("invalid snaplen")
         packets, offset, truncated = [], 24, False
+        nanosecond = magic in (b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d")
         while offset + 16 <= len(data) and len(packets) < self.max_packets:
             try:
                 _sec, _usec, incl, _orig = struct.unpack_from(endian + "IIII", data, offset)
@@ -250,14 +386,16 @@ class ProtocolAnalyzer:
             if incl > 100000 or offset + incl > len(data):
                 truncated = True
                 break
-            packets.append(data[offset:offset + incl])
+            # Timestamp préservé : nécessaire au beaconing temporel
+            ts = _sec + (_usec / 1e9 if nanosecond else _usec / 1e6)
+            packets.append((ts, data[offset:offset + incl]))
             offset += incl
         if len(packets) >= self.max_packets:
             truncated = True
         return packets, linktype, truncated
 
-    def _read_pcapng(self, data: bytes) -> Tuple[List[bytes], int, bool]:
-        """Simple pcapng reader - extracts Enhanced Packet Blocks."""
+    def _read_pcapng(self, data: bytes) -> Tuple[List[Tuple[float, bytes]], int, bool]:
+        """Simple pcapng reader - extracts Enhanced Packet Blocks avec timestamps."""
         packets = []
         offset = 0
         linktype = 1
@@ -271,10 +409,14 @@ class ProtocolAnalyzer:
                     break
                 if block_type == 0x00000006:  # Enhanced Packet Block
                     if offset + 28 <= len(data):
-                        # Skip interface ID, timestamp, capture len, original len
+                        # EPB: iface_id(+8) ts_high(+12) ts_low(+16) cap_len(+20) orig_len(+24)
+                        ts_high = struct.unpack_from("<I", data, offset+12)[0]
+                        ts_low = struct.unpack_from("<I", data, offset+16)[0]
                         cap_len = struct.unpack_from("<I", data, offset+20)[0]
+                        # Timestamp 64-bit combiné, résolution microsecondes par défaut
+                        ts = ((ts_high << 32) | ts_low) / 1e6
                         if cap_len <= 100000 and offset + 28 + cap_len <= len(data):
-                            packets.append(data[offset+28:offset+28+cap_len])
+                            packets.append((ts, data[offset+28:offset+28+cap_len]))
                 elif block_type == 0x00000001:  # Interface Description
                     if offset + 16 <= len(data):
                         linktype = struct.unpack_from("<H", data, offset+8)[0]
@@ -286,8 +428,10 @@ class ProtocolAnalyzer:
         return packets, linktype, truncated
 
     @staticmethod
-    def _extract_iocs(packets: List[bytes]) -> Dict[str, List[str]]:
-        blob = b"\n".join(packets[:100000])
+    def _extract_iocs(packets: List) -> Dict[str, List[str]]:
+        # packets: liste de (ts, raw) ou raw (rétro-compatibilité)
+        raw_pkts = [p[1] if isinstance(p, tuple) else p for p in packets]
+        blob = b"\n".join(raw_pkts[:100000])
         text = blob.decode("latin-1", errors="ignore")
         urls = sorted(set(re.findall(r"https?://[^\s\x00\"'<>]{3,200}", text, re.IGNORECASE)))[:1000]
         # Filter URLs - remove those with private IPs or localhost

@@ -45,8 +45,12 @@ def dynamic_crash(binary_path, input_data, args, prompt, breakpoint, breakpoint_
 
 @dynamic_group.command("heap")
 @click.argument("binary_path", type=click.Path(exists=True, dir_okay=False))
-def dynamic_heap(binary_path):
-    console.print_json(json.dumps(DynamicAnalyzer(binary_path).analyze_heap(), ensure_ascii=False))
+@click.option("--input", "input_data", default=None, help="Données envoyées sur stdin pour déclencher la corruption")
+@click.option("--arg", "args", multiple=True, help="Argument du programme; répétable")
+@click.option("--timeout", default=20, type=click.IntRange(1, 120), show_default=True)
+def dynamic_heap(binary_path, input_data, args, timeout):
+    """Analyser le heap — détecte corruption glibc (double free, invalid size...)."""
+    console.print_json(json.dumps(DynamicAnalyzer(binary_path).analyze_heap(input_data, list(args), timeout), ensure_ascii=False))
 
 @dynamic_group.command("offset")
 @click.argument("binary_path", type=click.Path(exists=True, dir_okay=False))
@@ -133,3 +137,30 @@ def dynamic_sandbox(target, args, input_file, stdin_text, timeout, cpu_sec, mem_
 @click.option("--type", "watch_type", type=click.Choice(["write", "read", "access"]), default="write", show_default=True)
 def dynamic_watchpoint(binary_path, address, watch_type):
     console.print_json(json.dumps(DynamicAnalyzer(binary_path).set_watchpoint(address, watch_type), ensure_ascii=False))
+
+
+@dynamic_group.command("guard")
+@click.argument("binary_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--input", "input_data", default=None, help="Données envoyées sur stdin")
+@click.option("--arg", "args", multiple=True, help="Argument du programme; répétable")
+@click.option("--func", "functions", multiple=True, help="Fonction ciblée (répétable); défaut : toutes les fonctions dangereuses")
+@click.option("--timeout", default=30, type=click.IntRange(1, 300), show_default=True)
+def dynamic_guard(binary_path, input_data, args, functions, timeout):
+    """Breakpoints conditionnels sur strcpy/system/gets... — logge appels + args."""
+    result = DynamicAnalyzer(binary_path).guard_dangerous_functions(
+        input_data, list(args), list(functions) or None, timeout)
+    console.print_json(json.dumps(result, ensure_ascii=False))
+
+
+@dynamic_group.command("calltrace")
+@click.argument("binary_path", type=click.Path(exists=True, dir_okay=False))
+@click.argument("function_name", required=False, default="main")
+@click.option("--calls", "max_calls", default=50, type=click.IntRange(1, 500), show_default=True)
+@click.option("--input", "input_data", default=None, help="Données envoyées sur stdin")
+@click.option("--arg", "args", multiple=True, help="Argument du programme; répétable")
+@click.option("--timeout", default=40, type=click.IntRange(1, 300), show_default=True)
+def dynamic_calltrace(binary_path, function_name, max_calls, input_data, args, timeout):
+    """Tracer les appels de fonctions avec registres (rdi/rsi/rax) à chaque étape."""
+    result = DynamicAnalyzer(binary_path).trace_calls(
+        function_name, max_calls, input_data, list(args), timeout)
+    console.print_json(json.dumps(result, ensure_ascii=False))

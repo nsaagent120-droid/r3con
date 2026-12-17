@@ -19,7 +19,7 @@ class TaskQueue:
         self.results: Dict[str, Any] = {}
 
     def enqueue(self, task_name: str, target_path: str, profile: str = "full", priority: int = 0) -> str:
-        task_id = hashlib.md5(f"{task_name}:{target_path}:{time.time()}".encode()).hexdigest()[:12]
+        task_id = hashlib.md5(f"{task_name}:{target_path}:{time.time()}".encode(), usedforsecurity=False).hexdigest()[:12]
         task = {
             "id": task_id,
             "name": task_name,

@@ -83,8 +83,11 @@ from cli.groups.exploit import exploit as exploit_group
 from cli.groups.supply import supply_chain_group
 from cli.groups.power import scan_command, doctor_command, reports_group, compare_command, explain_command, summarize_command, ask_command
 from cli.groups.interactive import r2_command, gdb_command, session_cmd, plugins_group, interactive_mode
+from cli.groups.interactive_pro import interactive_pro
 from cli.groups.runtime import runtime_group
 from cli.groups.cache import cache_group
+from cli.groups.extensions import extensions_group
+from core.extensions import load_extensions, set_active_host
 
 
 @click.group(invoke_without_command=True)
@@ -119,13 +122,19 @@ for command in (
     reports_group, compare_command, explain_command, summarize_command,
     ask_command, analyze_command, analyze_pro_command, benchmark_command,
     correlate_command, diff_command, r2_command, gdb_command, session_cmd,
-    interactive_mode, runtime_group, cache_group,
+    interactive_mode, interactive_pro, runtime_group, cache_group,
+    extensions_group,
 ):
     cli.add_command(command)
 
 # Compatibility alias used by existing scripts.
 cli.add_command(doctor_command, name="tools-doctor")
 tools.add_command(doctor_command)
+
+# API d'extension publique : charge les paquets déclarés (entry points
+# `r3con.extensions` ou variable R3CON_EXTENSIONS) et leur laisse enregistrer
+# leurs commandes. R3CON_NO_EXTENSIONS=1 désactive tout chargement.
+set_active_host(load_extensions(cli))
 
 
 def main():

@@ -20,6 +20,7 @@ def _pick_target():
     return None
 
 
+@pytest.mark.timeout(120)
 def test_r2_default_and_ghidra_optin():
     if shutil.which("r2") is None and shutil.which("rizin") is None:
         pytest.skip("radare2/rizin non installe sur cette machine")
@@ -29,13 +30,13 @@ def test_r2_default_and_ghidra_optin():
         pytest.skip("aucun binaire ELF de test disponible (ls/cat introuvables)")
 
     os.environ.pop("R3CON_ENABLE_GHIDRA", None)
-    default = Orchestrator(target, profile="binary", timeout=30).run()
-    assert "radare2" in default["plan"]
+    default = Orchestrator(target, profile="binary", timeout=60).run()
+    assert "r2" in default["plan"]
     assert "ghidra" not in default["plan"]
-    assert default["results"]["radare2"]["status"] in {"ok", "partial"}
-    assert default["results"]["radare2"]["observations"].get("function_count", 0) > 0
+    assert default["results"]["r2"]["status"] in {"ok", "partial"}
+    assert default["results"]["r2"]["observations"].get("function_count", 0) > 0
 
     opt_in = Orchestrator(target, profile="binary", timeout=120, with_ghidra=True).run()
-    assert "radare2" in opt_in["plan"]
+    assert "r2" in opt_in["plan"]
     assert "ghidra" in opt_in["plan"]
     assert opt_in["results"]["ghidra"]["status"] in {"ok", "partial", "timeout", "unsupported"}

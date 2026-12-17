@@ -67,7 +67,7 @@ class EnhancedReporting:
         # Detailed findings for bug bounty
         for f in sorted(findings, key=lambda x: {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}.get(x.get("severity", "INFO"), 99))[:50]:
             report["findings"].append({
-                "id": f.get("cve_id") or f"R3CON-{hashlib.md5(str(f).encode()).hexdigest()[:8]}",
+                "id": f.get("cve_id") or f"R3CON-{hashlib.md5(str(f).encode(), usedforsecurity=False).hexdigest()[:8]}",
                 "title": f.get("type", "Unknown"),
                 "severity": f.get("severity", "INFO"),
                 "cvss": f.get("cvss", 0),

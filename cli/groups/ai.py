@@ -20,7 +20,7 @@ def ai():
 @click.option("--json-output", is_flag=True)
 def ai_query(question, context_file, json_output):
     """Natural language query over findings and knowledge graph."""
-    from modules.ai.rag_engine import RAGEngine
+    from modules.ai.smart_rag import SmartRAG
 
     context = None
     if context_file:
@@ -29,8 +29,10 @@ def ai_query(question, context_file, json_output):
         except Exception as e:
             warn(f"Failed to load context: {e}")
 
-    engine = RAGEngine()
-    result = engine.query(question, context=context)
+    engine = SmartRAG()
+    if context:
+        engine.add_findings(context.get("findings", []))
+    result = engine.query(question)
 
     if json_output:
         click.echo(json.dumps(result, ensure_ascii=False, indent=2, default=str))
