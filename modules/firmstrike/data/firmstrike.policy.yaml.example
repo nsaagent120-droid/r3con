@@ -1,0 +1,63 @@
+# FIRMSTRIKE — PolicyEngine configuration
+# ---------------------------------------
+# Copie : cp firmstrike.policy.yaml.example firmstrike.policy.yaml
+#
+# RÈGLE NON NÉGOCIABLE : TOUTE action offensive (réseau, matériel, PoC)
+# passe par PolicyEngine.check(action, target) AVANT exécution.
+#   ALLOW                -> exécution + audit_log
+#   REQUIRE_CONFIRMATION -> confirmation humaine obligatoire + audit_log
+#   DENY                 -> refus + audit_log
+# La signature GPG de authorized.yaml est vérifiée en amont.
+
+version: 1
+
+default_decision: DENY          # rien n'est autorisé par défaut
+
+local:
+  # Analyse locale (triage, extraction, reverse) : toujours autorisée.
+  decision: ALLOW
+
+network:
+  decision: ALLOW               # dans le scope signé => ALLOW ; hors scope => DENY
+                                # (REQUIRE_CONFIRMATION pour une politique plus stricte)
+  require_scope: true           # cible doit figurer dans authorized.yaml signé
+  allowed_ports: [80, 443, 22, 1883, 8883, 502, 47808]
+  forbidden:
+    - internet_wide_scan       # jamais de scan Internet-wide
+    - mass_enumeration         # jamais d'énumération de masse sans scope signé
+
+hardware:
+  decision: REQUIRE_CONFIRMATION
+  require_human_confirmation: true
+  flash_writes:
+    decision: DENY             # écriture flash refusée par défaut (risque brick)
+    allow_with: [explicit_confirmation, backup_hash_verified]
+
+exploitation:
+  decision: REQUIRE_CONFIRMATION
+  require_signed_scope: true
+  poc_watermark: true          # watermark hash+timestamp+scope sur chaque PoC
+  kill_switch_enabled: true
+
+# Feature 8 — two-person rule: every hardware FLASH write needs two
+# DISTINCT approver ids recorded before the gate opens (see
+# 'r3con firmstrike approve'). approvers = optional allowlist (empty = any id).
+two_person_rule:
+  required: 2
+  approvers: []
+
+ai:
+  cloud_providers: opt_in      # local-first : Ollama/vLLM par défaut
+  redact_before_upload: true
+  ai_secret_upload: false
+  max_usd_per_scan: 1.0
+  max_iterations_per_finding: 3
+
+audit:
+  hash_chain: true             # SHA-256 chaîné sur audit_log
+  gpg_sign: true
+  verify_on_start: true
+
+rate_limit:
+  max_actions_per_minute: 30
+  burst: 10

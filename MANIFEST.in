@@ -1,5 +1,6 @@
 include README.md
 include LICENSE
+include THIRD_PARTY_NOTICES.md
 include CHANGELOG.md
 include SECURITY_AUDIT.md
 include QUICKSTART.md
@@ -10,6 +11,7 @@ recursive-include docs *
 recursive-include cli *.py
 recursive-include core *.py
 recursive-include modules *.py
+recursive-include modules *.yaml *.yml *.json *.txt *.md
 global-exclude __pycache__
 global-exclude *.py[cod]
 global-exclude *.so

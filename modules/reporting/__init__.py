@@ -4,6 +4,7 @@ from .bugbounty_report import BugBountyReportGenerator
 from .sarif_export import SARIFExporter
 from .jira_exporter import JIRAExporter, DefectDojoExporter, GitHubIssuesExporter, MITRENavigatorExporter
 from .pdf_reporter import PDFReporter
+from .salomon_report import SalomonReportGenerator
 
 # Backward compat alias
 BugBountyReport = BugBountyReportGenerator
@@ -18,4 +19,5 @@ __all__ = [
     "GitHubIssuesExporter",
     "MITRENavigatorExporter",
     "PDFReporter",
+    "SalomonReportGenerator",
 ]

@@ -63,6 +63,7 @@ from cli.groups.audit import audit
 from cli.groups.advanced import advanced
 from cli.groups.apk import apk
 from cli.groups.firmware import firmware
+from cli.groups.firmstrike import firmstrike
 from cli.groups.research import research
 from cli.groups.network import network
 from cli.groups.tools import tools
@@ -117,6 +118,7 @@ def cli(ctx, no_banner, theme, no_color):
 for command in (
     disasm, audit, advanced, apk, firmware, research, network, malware, web,
     cloud, container, ai, decompile, secrets, report, dashboard, ml, tools,
+    firmstrike,
     dynamic_group, config, plugins_group, workspace_group, fuzzing_group,
     agent_group, exploit_group, scan_command, supply_chain_group,
     reports_group, compare_command, explain_command, summarize_command,

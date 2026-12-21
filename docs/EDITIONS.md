@@ -44,9 +44,9 @@ en patchant le binaire public.
 - Workspaces fédérés, cache, agent autonome OODA, fuzzing lab local.
 - API REST locale (`core/api.py`) + dashboard.
 - API d'extension publique v1.0 (`core/extensions.py`).
-- Intégration FIRMSTRIKE v0.14.0 (`modules/firmstrike/`) et installeur
-  d'outils (`scripts/install_all_tools.sh`) : présents dans le dépôt de
-  développement, publiés avec la prochaine release.
+- Intégration FIRMSTRIKE v0.14.0 (`modules/firmstrike/`, Apache-2.0) et
+  installeur d'outils (`scripts/install_all_tools.sh`), inclus dans la release
+  publique 8.17.0.
 
 ### Ajouté par Enterprise (privé)
 

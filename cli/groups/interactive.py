@@ -23,7 +23,7 @@ _CONSOLE_COMMANDS = [
     "agent", "ai", "ask", "benchmark", "cache", "cloud", "compare", "config",
     "container", "correlate", "dashboard", "decompile", "diff", "explain", "exploit",
     "fuzzing", "malware", "ml", "report", "reports", "scan", "secrets", "summarize",
-    "supply-chain", "session", "workspace", "web", "extensions",
+    "supply-chain", "session", "workspace", "web", "extensions", "firmstrike",
 ]
 
 def _setup_readline():

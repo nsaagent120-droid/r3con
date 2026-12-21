@@ -1,0 +1,357 @@
+# FIRMSTRIKE — external OSS tool registry
+# ---------------------------------------
+# Every external tool used by the modules (M1-M9) is declared here with:
+#   license : SPDX identifier of the tool
+#   mode    : "sub" = subprocess only (ToolsWrapper) | "lib" = Python linkage
+#   binary  : executable name looked up on PATH (install via scripts/install_tools.sh)
+#   args    : default argument templates per operation (module code may override)
+#
+# GOLDEN RULE enforced by scripts/audit_licenses.py:
+#   hard copyleft (GPL/AGPL/LGPL/SSPL) => mode MUST be "sub", never linked.
+#   permissive (Apache/MIT/BSD)        => "sub" or "lib" allowed.
+#   license: UNKNOWN                   => must be verified before integration.
+
+version: 1
+
+defaults:
+  timeout_seconds: 600
+  max_output_bytes: 10485760   # 10 MiB capture cap per run
+  encoding: utf-8
+
+tools:
+  # ---------------------------------------------------------------- M1 acquisition
+  flashrom:
+    license: GPL-2.0-only
+    mode: sub
+    binary: flashrom
+    args:
+      read: ["-p", "ch341a_spi", "-r", "{output}"]
+    notes: "Double read + hash compare mandatory (anti-brick)."
+  picocom:
+    license: GPL-2.0-only
+    mode: sub
+    binary: picocom
+  apktool:
+    license: Apache-2.0
+    mode: sub
+    binary: apktool
+    args:
+      decode: ["d", "{apk}", "-o", "{outdir}"]
+  mitmproxy:
+    license: MIT
+    mode: lib
+    binary: mitmdump
+    notes: "LIB preferred (Python API); mitmdump subprocess also allowed."
+  s3scanner:
+    license: MIT
+    mode: sub
+    binary: s3scanner
+    notes: "Scope enforcement mandatory before any run."
+  pyvisa:
+    license: MIT
+    mode: lib
+    binary: null
+  pyvisa-py:
+    license: MIT
+    mode: lib
+    binary: null
+  pyserial:
+    license: BSD-3-Clause
+    mode: lib
+    binary: null
+
+  # ------------------------------------------------------------ M2 static analysis
+  binwalk:
+    license: MIT
+    mode: sub
+    binary: binwalk
+    args:
+      entropy: ["-E", "{firmware}"]
+      extract: ["-e", "-C", "{outdir}", "{firmware}"]
+      json: ["--json", "{firmware}"]
+    notes: "binwalk v3 (Rust) preferred; parse JSON output."
+  unblob:
+    license: MIT
+    mode: sub
+    binary: unblob
+    args:
+      extract: ["--extract", "--output", "{outdir}", "{firmware}"]
+  jefferson:
+    license: MIT
+    mode: sub
+    binary: jefferson
+    args:
+      extract: ["-d", "{outdir}", "{firmware}"]
+  ubireader:
+    license: GPL-2.0-only
+    mode: sub
+    binary: ubireader_extract_images
+  unsquashfs:
+    license: GPL-2.0-only
+    mode: sub
+    binary: unsquashfs
+    args:
+      extract: ["-d", "{outdir}", "{firmware}"]
+  trufflehog:
+    license: AGPL-3.0-only
+    mode: sub
+    binary: trufflehog
+    args:
+      filesystem: ["filesystem", "{path}", "--json"]
+    notes: "AGPL => subprocess only, never imported."
+  gitleaks:
+    license: MIT
+    mode: sub
+    binary: gitleaks
+    args:
+      detect: ["detect", "--source", "{path}", "--report-format", "json", "--report-path", "{out}"]
+  checksec:
+    license: BSD-2-Clause
+    mode: sub
+    binary: checksec
+    args:
+      file: ["--file={binary}"]
+  cve-bin-tool:
+    license: GPL-2.0-only
+    mode: sub
+    binary: cve-bin-tool
+  syft:
+    license: Apache-2.0
+    mode: sub
+    binary: syft
+    args:
+      sbom: ["dir:{path}", "-o", "spdx-json={out}"]
+  grype:
+    license: Apache-2.0
+    mode: sub
+    binary: grype
+    args:
+      scan: ["sbom:{sbom}", "-o", "json", "--file", "{out}"]
+  gangmu-sbom:
+    license: Apache-2.0
+    mode: sub
+    binary: gangmu-sbom
+    notes: "Also used by M9 for the firmware licence-compliance report."
+  firmlens:
+    license: UNKNOWN
+    mode: sub
+    binary: firmlens
+    notes: "ESP32 bare-metal analysis — verify SPDX before integration."
+
+  # ------------------------------------------------------- M3 reverse engineering
+  ghidra:
+    license: Apache-2.0
+    mode: sub
+    binary: analyzeHeadless
+    args:
+      analyze: ["{project_dir}", "{project_name}", "-import", "{binary}", "-postScript", "{script}"]
+    notes: "Apache-2.0: linkage permitted, but headless subprocess is the integration path."
+  radare2:
+    license: GPL-3.0-only
+    mode: sub
+    binary: r2
+  rizin:
+    license: LGPL-3.0-only
+    mode: sub
+    binary: rizin
+  lief:
+    license: Apache-2.0
+    mode: lib
+    binary: null
+  cwe-checker:
+    license: GPL-3.0-only
+    mode: sub
+    binary: cwe_checker
+
+  # ------------------------------------------------------------------ M4 emulation
+  qemu-user-static:
+    license: GPL-2.0-only
+    mode: sub
+    binary: qemu-arm-static
+    notes: "Also qemu-mips-static, qemu-mipsel-static, qemu-aarch64-static."
+  qemu-system:
+    license: GPL-2.0-only
+    mode: sub
+    binary: qemu-system-arm
+  firmadyne:
+    license: GPL-2.0-only
+    mode: sub
+    binary: firmadyne
+  fat:
+    license: GPL-2.0-only
+    mode: sub
+    binary: fat
+    notes: "Wrapper around Firmadyne."
+  firmae:
+    license: GPL-2.0-only
+    mode: sub
+    binary: firmae
+  emba:
+    license: UNKNOWN
+    mode: sub
+    binary: emba
+    notes: "Verify SPDX before integration (priority framework)."
+  qiling:
+    license: Apache-2.0
+    mode: lib
+    binary: null
+    notes: "Commercial differentiator: fine-grained emulation, Python instrumentation."
+
+  # ------------------------------------------------------- M5 dynamic / fuzzing
+  gdb-multiarch:
+    license: GPL-3.0-only
+    mode: sub
+    binary: gdb-multiarch
+  gdbserver:
+    license: GPL-3.0-only
+    mode: sub
+    binary: gdbserver
+  frida:
+    license: LGPL-2.1-only
+    mode: sub
+    binary: frida
+    notes: "frida-server deployed to target; CLI (SUB) preferred over Python linkage."
+  aflplusplus:
+    license: Apache-2.0
+    mode: sub
+    binary: afl-fuzz
+    notes: "Apache-2.0 licence-safe fuzzing choice."
+  honggfuzz:
+    license: Apache-2.0
+    mode: sub
+    binary: honggfuzz
+  boofuzz:
+    license: GPL-2.0-only
+    mode: sub
+    binary: null
+    notes: "Protocol fuzzing; invoked as subprocess/venv tool, never linked."
+
+  # ------------------------------------------------------------- M6 cryptography
+  openssl:
+    license: Apache-2.0
+    mode: sub
+    binary: openssl
+    args:
+      decrypt: ["enc", "-d", "-{cipher}", "-in", "{infile}", "-out", "{outfile}", "-pass", "pass:{pw}"]
+  cryptography:
+    license: Apache-2.0
+    mode: lib
+    binary: null
+  hashcat:
+    license: MIT
+    mode: sub
+    binary: hashcat
+  ablation:
+    license: UNKNOWN
+    mode: sub
+    binary: ablation
+    notes: "XorSolver/EntropyMapper — verify SPDX, evaluate before integration."
+  dellpwn:
+    license: UNKNOWN
+    mode: sub
+    binary: dellpwn
+    notes: "DVAR recovery — verify SPDX, evaluate before integration."
+
+  # ------------------------------------------------ M7 network / radio / IoT-OT
+  nmap:
+    license: GPL-2.0-only
+    mode: sub
+    binary: nmap
+    notes: "Scope + rate-limit mandatory (PolicyEngine)."
+  masscan:
+    license: AGPL-3.0-only
+    mode: sub
+    binary: masscan
+    notes: "AGPL => subprocess only; Internet-wide scanning is forbidden."
+  pymodbus:
+    license: BSD-3-Clause
+    mode: lib
+    binary: null
+  paho-mqtt:
+    license: EPL-2.0
+    mode: lib
+    binary: null
+    notes: "Weak copyleft — legal review flagged by audit_licenses.py."
+  mosquitto-clients:
+    license: EPL-2.0
+    mode: sub
+    binary: mosquitto_sub
+  killerbee:
+    license: GPL-2.0-only
+    mode: sub
+    binary: zbdump
+  zigpy:
+    license: GPL-3.0-only
+    mode: sub
+    binary: null
+    notes: "GPL => never imported; use as standalone helper process."
+  iotbreach:
+    license: UNKNOWN
+    mode: sub
+    binary: iotbreach
+    notes: "Multi-protocol IoT offensive framework — verify SPDX first."
+  exploit:
+    license: UNKNOWN
+    mode: sub
+    binary: exploit
+    notes: "IoT test framework — verify SPDX first."
+
+  # ------------------------------------------------------- M8 binary exploitation
+  pwntools:
+    license: BSD-3-Clause
+    mode: lib
+    binary: null
+    notes: "Incontournable: ELF/ROP/tubes — permissive linkage."
+  ropgadget:
+    license: MIT
+    mode: lib
+    binary: ROPgadget
+  ropper:
+    license: BSD-3-Clause
+    mode: lib
+    binary: ropper
+  one_gadget:
+    license: MIT
+    mode: sub
+    binary: one_gadget
+  libc-database:
+    license: UNKNOWN
+    mode: sub
+    binary: libc-database
+    notes: "Verify licence before integration."
+
+  # ----------------------------------------------------- M9 reporting / compliance
+  sarif-sdk:
+    license: MIT
+    mode: lib
+    binary: null
+    notes: "SARIF 2.1 generation for M9 exports."
+  weasyprint:
+    license: BSD-3-Clause
+    mode: sub
+    binary: weasyprint
+  pandoc:
+    license: GPL-2.0-only
+    mode: sub
+    binary: pandoc
+  stix2:
+    license: BSD-3-Clause
+    mode: lib
+    binary: null
+
+# ------------------------------------------------- Feature 12 — Python plugins
+# Licence-safe plugin registry: audited at load time by
+# modules.firmstrike.core.plugins.load_registry(). Golden rule enforced there:
+# copyleft plugins are FORCED into subprocess isolation (never imported
+# in-process); unknown/missing licences are rejected fail-closed.
+plugins:
+  demo-echo:
+    entry: "modules.firmstrike.plugins.demo:run"
+    license: MIT
+    mode: auto
+    description: "Built-in demo plugin (echo) — permissive, in-process."
+  demo-copyleft:
+    entry: "modules.firmstrike.plugins.demo:run"
+    license: GPL-3.0-only
+    mode: inprocess      # request IGNORED: copyleft => subprocess enforced
+    description: "Proves copyleft isolation: same code, forced subprocess."

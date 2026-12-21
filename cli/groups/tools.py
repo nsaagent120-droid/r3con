@@ -6,7 +6,7 @@ import click
 from rich.panel import Panel
 from rich.table import Table
 from rich import box
-from .helpers import console, section, info
+from .helpers import console, section, info, warn
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from modules.integration.tool_manager import ToolManager
@@ -17,7 +17,7 @@ def tools():
 
 @tools.command("status")
 def tools_status():
-    for row in ToolManager().inspect():
+    for row in ToolManager().inspect(probe_versions=True):
         state = "present" if row["present"] else "missing"
         console.print(f"{row['key']:10} {state:8} {row.get('version') or ''} {row.get('path') or ''}")
 
@@ -26,7 +26,7 @@ def tools_status():
 def tools_plan(names):
     plan = ToolManager().install_plan(list(names) or None)
     for item in plan:
-        console.print(json.dumps(item, ensure_ascii=False))
+        console.print(json.dumps(item, ensure_ascii=False), markup=False, highlight=False, soft_wrap=True)
 
 @tools.command("summary")
 def tools_summary():
@@ -39,7 +39,7 @@ def tools_summary():
     for cat, data in summary["by_category"].items():
         t.add_row(cat, f"{data['present']}/{data['total']}", ", ".join(data["tools"][:8]))
     console.print(t)
-    console.print(f"\n[bold]Capabilities:[/]")
+    console.print("\n[bold]Capabilities:[/]")
     for cap, count in summary["capabilities"].items():
         console.print(f"  {cap}: {count} tools")
 
@@ -77,7 +77,7 @@ def tools_enhanced(target, profile, json_output):
 @click.argument("tool_name")
 def tools_check(tool_name):
     mgr = ToolManager()
-    for row in mgr.inspect():
+    for row in mgr.inspect(probe_versions=True):
         if row["key"] == tool_name:
             console.print(Panel(
                 f"[cyan]Tool:[/] {row['key']}\n"
@@ -92,3 +92,57 @@ def tools_check(tool_name):
             ))
             return
     raise click.ClickException(f"Unknown tool: {tool_name}")
+
+@tools.command("intrusion")
+@click.option("--json-output", is_flag=True, help="Sortie JSON machine")
+@click.option("--install-plan", is_flag=True,
+              help="Afficher les commandes d'installation des outils absents (aucune exécution)")
+def tools_intrusion(json_output, install_plan):
+    """Inventaire intrusion autorisée : état, licence, dépôt — rien n'est lancé.
+
+    SALOMON n'exécute jamais ces outils depuis un rapport : l'offre intrusion
+    est une aide à la préparation (périmètre, autorisation écrite, labo isolé).
+    """
+    mgr = ToolManager()
+    rows = [r for r in mgr.inspect() if "intrusion" in (r.get("capabilities") or [])]
+    rows.sort(key=lambda r: r["key"])
+    if json_output:
+        payload = {"tools": [{
+            "key": r["key"], "present": r["present"], "path": r.get("path"),
+            "version": r.get("version"), "license": r.get("license") or "unknown",
+            "homepage": r.get("homepage") or "", "role": r.get("purpose") or "",
+            "install_hint": r.get("install_hint") or "",
+            "requires_root": bool(r.get("requires_root")),
+        } for r in rows],
+            "present": sum(1 for r in rows if r["present"]),
+            "total": len(rows),
+            "authorization_required": True}
+        if install_plan:
+            payload["install_plan"] = mgr.install_plan([r["key"] for r in rows
+                                                        if not r["present"]])
+        click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    section("INTRUSION AUTORISÉE — INVENTAIRE (aucune exécution)")
+    t = Table(box=box.SIMPLE_HEAVY, show_header=True)
+    t.add_column("Outil", style="bold white", width=16)
+    t.add_column("État", width=10)
+    t.add_column("Licence", style="dim", width=16)
+    t.add_column("Rôle")
+    for r in rows:
+        state = "[green]OK[/green]" if r["present"] else "[red]absent[/red]"
+        t.add_row(r["key"], state, str(r.get("license") or "—"), r.get("purpose") or "")
+    console.print(t)
+    present = sum(1 for r in rows if r["present"])
+    info(f"Disponibles : {present}/{len(rows)}")
+    warn("Autorisation écrite et périmètre définis obligatoires. "
+         "r3con ne lance aucun de ces outils automatiquement.")
+    if install_plan:
+        section("PLAN D'INSTALLATION (aucune exécution)")
+        for item in mgr.install_plan([r["key"] for r in rows if not r["present"]]):
+            command = item.get("command")
+            if command:
+                info(f"{item['key']} [{item.get('license', '—')}] : {' '.join(command)}")
+            else:
+                hint = item.get("install_hint") or item.get("message") or "manuel"
+                info(f"{item['key']} [{item.get('license', '—')}] : {hint}")
+        warn("Aucune installation n'est lancée par r3con : validez licence et source.")

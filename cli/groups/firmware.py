@@ -1,5 +1,6 @@
 """Firmware group."""
 from __future__ import annotations
+import json
 from pathlib import Path
 import click
 from rich.panel import Panel
@@ -160,3 +161,71 @@ def fw_entropy(ctx, firmware_path, block_size):
         color = "red" if e >= 7.5 else "yellow" if e >= 6.5 else "green"
         t.add_row(r["hex"], f"{e:.3f}", r["type"], f"[{color}]{bar}[/{color}]")
     console.print(t)
+
+
+@firmware.command("toolchain")
+@click.option("--json-output", is_flag=True, help="Sortie JSON machine")
+@click.option("--install-plan", is_flag=True,
+              help="Afficher les commandes d'installation (aucune exécution)")
+@click.option("--refresh", is_flag=True, help="Réinterroger les binaires et versions")
+def fw_toolchain(json_output, install_plan, refresh):
+    """État de la chaîne firmware : unblob, Syft, Grype/Trivy, capa/FLOSS…
+
+    Aucun outil n'est installé automatiquement. La licence et le dépôt officiel
+    sont affichés pour décider en connaissance de cause.
+    """
+    from modules.integration.firmware_toolchain import (
+        TOOLCHAIN_KEYS,
+        deep_chain_available,
+        toolchain_status,
+    )
+
+    rows = toolchain_status(refresh=refresh)
+    available = deep_chain_available()
+    if json_output:
+        payload = {"tools": rows, "deep_chain": available,
+                   "present": sum(1 for r in rows if r["present"]),
+                   "total": len(rows)}
+        if install_plan:
+            from modules.integration.tool_manager import ToolManager
+            payload["install_plan"] = ToolManager().install_plan(
+                [k for k in TOOLCHAIN_KEYS if k != "binwalk"])
+        click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    section("CHAÎNE D'OUTILS FIRMWARE")
+    t = Table(box=box.SIMPLE_HEAVY, show_header=True)
+    t.add_column("Outil", style="bold white", width=16)
+    t.add_column("État", width=10)
+    t.add_column("Licence", style="dim", width=14)
+    t.add_column("Rôle")
+    for row in rows:
+        state = "[green]OK[/green]" if row["present"] else "[red]absent[/red]"
+        t.add_row(row["key"], state, str(row["license"]), row["role"])
+    console.print(t)
+
+    chain = " → ".join(
+        f"{name} {'OK' if ok else 'absent'}"
+        for name, ok in available.items()
+        if name in ("unblob", "syft", "grype", "trivy", "cve-bin-tool", "capa", "floss")
+    )
+    present = sum(1 for r in rows if r["present"])
+    info(f"Disponibles : {present}/{len(rows)}")
+    info(f"Chaîne profonde : {chain}")
+    info("Utilisation : r3con report salomon-audit <cible> --deep")
+
+    if install_plan:
+        from modules.integration.tool_manager import ToolManager
+        plan = ToolManager().install_plan(
+            [k for k in TOOLCHAIN_KEYS if k != "binwalk"])
+        section("PLAN D'INSTALLATION (aucune exécution)")
+        for item in plan:
+            if item.get("status") == "already_present":
+                continue
+            command = item.get("command")
+            if command:
+                info(f"{item['key']} [{item.get('license', '—')}] : {' '.join(command)}")
+            else:
+                hint = item.get("install_hint") or item.get("message") or "manuel"
+                info(f"{item['key']} [{item.get('license', '—')}] : {hint}")
+        warn("Aucune installation n'est lancée par r3con : validez la licence et la source.")

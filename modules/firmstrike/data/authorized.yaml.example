@@ -1,0 +1,57 @@
+# FIRMSTRIKE — périmètre autorisé (scope)
+# ---------------------------------------
+# Copie : cp authorized.yaml.example authorized.yaml
+#
+# CE FICHIER DOIT ÊTRE SIGNÉ GPG AVANT TOUTE ACTION OFFENSIVE :
+#   gpg --detach-sign --armor authorized.yaml
+# PolicyEngine refuse toute action réseau/matériel si :
+#   - la signature est absente/invalide,
+#   - `expires` est dépassé,
+#   - la cible sort des listes ci-dessous.
+
+version: 1
+
+signed_by: "Scope Owner <scope@example.org>"
+gpg_fingerprint: "REPLACE_WITH_SIGNING_KEY_FINGERPRINT"
+expires: "2027-06-30T23:59:59Z"
+
+targets:
+  # Appareils physiques / bancs de test
+  devices:
+    - id: gw-lab-01
+      vendor: ExampleCorp
+      model: GW-2000
+      interfaces: [uart, spi]
+      notes: "Banc de test interne — lecture seule autorisée"
+
+  # Adresses IP / CIDR (RFC 5737 TEST-NET utilisés en exemple)
+  ips:
+    - 192.0.2.10/32
+    - 198.51.100.0/28
+
+  # Domaines autorisés (tests OTA, APIs vendor)
+  domains:
+    - api.lab.example.org
+    - ota.lab.example.org
+
+  # Radio / protocoles sans fil
+  radio:
+    - band: ISM-868
+      protocols: [zigbee, z-wave]
+      device_ids: ["00:11:22:33:44:55"]
+    - band: ISM-2.4
+      protocols: [ble]
+      device_ids: []
+
+  # Buckets cloud (découverte s3scanner — jamais de scan de masse)
+  cloud_buckets: []
+
+rate_limits:
+  requests_per_minute: 60
+  max_concurrent: 4
+
+# Journal de contrôle : chaque action sortante référence ce fichier
+# (hash du fichier + fingerprint du signataire sont audités).
+notes: |
+  Toute modification de ce fichier invalide la signature : re-signer avec
+  gpg --detach-sign --armor authorized.yaml après chaque changement.

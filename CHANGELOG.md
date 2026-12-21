@@ -1,6 +1,13 @@
 # Changelog r3con
 
-## 8.17.0 — Réseau : beaconing temporel réel + carving de fichiers
+## 8.17.0 — Réseau, API d'extension publique et FIRMSTRIKE
+
+- **API d'extension publique v1.0** (`core/extensions.py`) : manifeste validé, hooks `cli.register`, `capabilities.list`, `analysis.before/after`, `findings.enrich`, `report.render`, découverte par entry points `r3con.extensions` ou `R3CON_EXTENSIONS`, commande `r3con extensions list/hooks/doctor`, opt-out `R3CON_NO_EXTENSIONS=1`.
+- **FIRMSTRIKE v0.14.0** (`modules/firmstrike/`, Apache-2.0) : analyse firmware offensive, triage, secrets, SBOM, crypto, reporting ETSI/IEC 62443, PoC inertes et planification — CLI `r3con firmstrike`, pont `modules/integration/firmstrike_bridge.py`.
+- **RAG offline** (`modules/ai/rag_engine.py`, `rag_engine_v2.py`) : synthèse déterministe des findings, sans appel réseau ni clé API.
+- **Dashboard v2 restauré** (`modules/web/dashboard_v2.py`) et imports CLI durcis.
+- **Distribution** : `scripts/build_release.sh` (Community/Enterprise), `scripts/audit_licenses.py` (blocage GPL/AGPL/LGPL), docs `EDITIONS.md` / `EXTENSION_API.md`, workflow de release GitHub.
+- **Réseau** : beaconing temporel réel + carving de fichiers.
 
 - **Timestamps PCAP préservés** (`protocol_analyzer.py`) : `_read_pcap`/`_read_pcapng` retournent `(ts, trame)` au lieu de jeter `sec/usec` — prérequis à toute analyse temporelle (nanosecondes supportées).
 - **Beaconing C2 temporel réel** (`_detect_temporal_beacons`) : coefficient de variation (CoV = std/moyenne) des intervalles inter-arrivée, regroupement par `(src, dst, dport)` — un beacon ouvre une nouvelle connexion (sport différent) à chaque callback. CoV < 0.15 sur ≥ 5 intervalles = beacon hautement suspect. Un transfert régulier a un CoV élevé : plus de faux positif.
