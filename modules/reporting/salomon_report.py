@@ -2444,14 +2444,112 @@ class SalomonReportGenerator:
         raise ValueError(f"format non supporté: {fmt}")
 
     @staticmethod
+    def _fallback_md_to_html(md: str) -> str:
+        """Rendu HTML minimal sans paquet ``markdown`` (sommaire ``.toc`` inclus)."""
+        import html as _html_module
+        import re as _re
+
+        def inline(text: str) -> str:
+            out = _html_module.escape(text)
+            out = _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", out)
+            return _re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
+
+        def slug(text: str) -> str:
+            ascii_text = _re.sub(r"[`*_]", "", text).strip().lower()
+            ascii_text = _re.sub(r"[^\w\s-]", "", ascii_text)
+            return _re.sub(r"\s+", "-", ascii_text) or "section"
+
+        def cells(row: str) -> List[str]:
+            return [c.strip() for c in row.strip().strip("|").split("|")]
+
+        out: List[str] = []
+        toc: List[Tuple[str, str]] = []
+        lines = md.splitlines()
+        i = 0
+        while i < len(lines):
+            stripped = lines[i].strip()
+            if stripped.startswith("```"):
+                code: List[str] = []
+                i += 1
+                while i < len(lines) and not lines[i].strip().startswith("```"):
+                    code.append(lines[i])
+                    i += 1
+                out.append("<pre><code>" + _html_module.escape("\n".join(code))
+                           + "</code></pre>")
+                i += 1
+                continue
+            heading = _re.match(r"^(#{1,4})\s+(.*)$", stripped)
+            if heading:
+                level = len(heading.group(1))
+                title = heading.group(2).strip()
+                sid = slug(title)
+                if level == 2:
+                    toc.append((sid, title))
+                out.append(f'<h{level} id="{_html_module.escape(sid)}">'
+                           f'{inline(title)}</h{level}>')
+                i += 1
+                continue
+            if (stripped.startswith("|") and i + 1 < len(lines)
+                    and _re.match(r"^\s*\|?\s*:?-{3,}", lines[i + 1])):
+                header = cells(stripped)
+                i += 2
+                rows = []
+                while i < len(lines) and lines[i].strip().startswith("|"):
+                    rows.append(cells(lines[i]))
+                    i += 1
+                table = ["<table><thead><tr>"]
+                table += [f"<th>{inline(c)}</th>" for c in header]
+                table.append("</tr></thead><tbody>")
+                for row in rows:
+                    table.append("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in row)
+                                 + "</tr>")
+                table.append("</tbody></table>")
+                out.append("".join(table))
+                continue
+            if stripped.startswith("> "):
+                quote = []
+                while i < len(lines) and lines[i].strip().startswith("> "):
+                    quote.append(lines[i].strip()[2:])
+                    i += 1
+                out.append("<blockquote><p>" + inline(" ".join(quote)) + "</p></blockquote>")
+                continue
+            if _re.match(r"^[-*]\s+", stripped):
+                items = []
+                while i < len(lines) and _re.match(r"^[-*]\s+", lines[i].strip()):
+                    items.append("<li>" + inline(lines[i].strip()[2:]) + "</li>")
+                    i += 1
+                out.append("<ul>" + "".join(items) + "</ul>")
+                continue
+            if not stripped:
+                i += 1
+                continue
+            para = [stripped]
+            i += 1
+            while (i < len(lines) and lines[i].strip()
+                   and not _re.match(r"^(#{1,4}\s|[-*]\s|>\s|```|\|)", lines[i].strip())):
+                para.append(lines[i].strip())
+                i += 1
+            out.append("<p>" + "<br>".join(inline(p) for p in para) + "</p>")
+
+        if toc:
+            entries = "".join(
+                f'<li><a href="#{_html_module.escape(sid)}">{inline(title)}</a></li>'
+                for sid, title in toc)
+            toc_html = f'<div class="toc"><strong>Sommaire</strong><ul>{entries}</ul></div>'
+            out.insert(1 if out and out[0].startswith("<h1") else 0, toc_html)
+        return "\n".join(out)
+
+    @staticmethod
     def _md_to_html_body(md: str) -> str:
         """Markdown → HTML avec sommaire automatique ([TOC] avant la première section)."""
-        import markdown  # type: ignore
-
         marked = md
         idx = md.find("\n## ")
         if idx >= 0:
             marked = md[:idx] + "\n\n[TOC]\n" + md[idx:]
+        try:
+            import markdown  # type: ignore
+        except ImportError:
+            return SalomonReportGenerator._fallback_md_to_html(md)
         try:
             return markdown.markdown(marked, extensions=["tables", "fenced_code", "toc"])
         except Exception:
