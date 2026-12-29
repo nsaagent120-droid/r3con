@@ -27,22 +27,35 @@ jobs:
       - name: Install r3con
         run: |
           python -m pip install --upgrade pip
-          pip install r3con
+          python -m pip install --editable .
 
       - name: Run r3con scan
         id: scan
         run: |
-          r3con scan . --profile auto --format json --output r3con-report.json || true
+          r3con scan . --profile auto --json-output r3con-report.json --no-progress
+          python - <<'PY'
+          import json
+          from core.sarif_export import SARIFExporter
+
+          with open("r3con-report.json", "r", encoding="utf-8") as report_file:
+              report = json.load(report_file)
+
+          SARIFExporter(tool_version=report.get("report_meta", {}).get("r3con_version", "8.17.0")).save(
+              report.get("findings", []),
+              "r3con-report.sarif",
+              ".",
+          )
+          PY
 
       - name: Run r3con supply chain scan
         run: |
-          r3con supply-chain scan . --sbom cyclonedx --output sbom.json || true
+          r3con supply-chain scan . --sbom cyclonedx --report supply-chain-report.json --sbom-output sbom.json
 
       - name: Upload SARIF report
         uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
-          sarif_file: r3con-report.json
+          sarif_file: r3con-report.sarif
           category: r3con-security-scan
 
       - name: Upload artifacts
@@ -52,7 +65,9 @@ jobs:
           name: r3con-reports
           path: |
             r3con-report.json
+            r3con-report.sarif
             sbom.json
+            supply-chain-report.json
           retention-days: 30
 
       - name: Check for critical findings
